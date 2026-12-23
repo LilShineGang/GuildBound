@@ -6,6 +6,8 @@
 // ============================================================
 import * as A from './assets.js';
 import * as audio from './audio.js';
+import { drawHero } from './heroVisual.js';
+import { ANIM } from './hd2d/people.js';
 
 const CW = 340, CH = 430;
 
@@ -13,7 +15,7 @@ export function openGachapon(reward, onDone) {
   const overlay = document.createElement('div');
   overlay.className = 'gacha-overlay';
   overlay.innerHTML = `
-    <div class="gacha-box" data-rarity="${reward.rarity.id}" style="background: linear-gradient(170deg, #3a2c1a, #1a120a); border-color: #5c452c;">
+    <div class="gacha-box" data-rarity="${reward.rarity.id}">
       <canvas class="gacha-canvas" width="${CW}" height="${CH}"></canvas>
       <div class="gacha-ui">
         <button class="btn btn-primary btn-big gacha-action">ABRIR CONTRATO</button>
@@ -40,7 +42,7 @@ export function openGachapon(reward, onDone) {
 
   sub.textContent = reward.maxed ? '¡Estrellas al máximo! Compensación en oro.'
     : reward.isNew ? '¡Nuevo héroe firma el contrato!'
-    : `Duplicado → ${'★'.repeat(reward.hero.stars)} (+15% stats)`;
+    : `Duplicado → ${'★'.repeat(reward.hero.stars)} (+20% stats)`;
 
   const rarIdx = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'].indexOf(reward.rarity.id);
   const isHot = rarIdx >= 3;
@@ -118,8 +120,8 @@ export function openGachapon(reward, onDone) {
 
     // Fondo: Mesa de madera de la taberna
     const tableGrad = ctx.createLinearGradient(0, 0, 0, CH);
-    tableGrad.addColorStop(0, '#3a2c1a');
-    tableGrad.addColorStop(1, '#1a120a');
+    tableGrad.addColorStop(0, '#2b2140');
+    tableGrad.addColorStop(1, '#0c0916');
     ctx.fillStyle = tableGrad;
     ctx.fillRect(0, 0, CW, CH);
 
@@ -191,21 +193,11 @@ export function openGachapon(reward, onDone) {
         ctx.fillRect(0, 0, CW, CH);
       }
 
-      A.drawShadow(ctx, CW / 2, CH / 2 + size / 2.2, size * 0.55);
-      const walkF = Math.floor(t * 5) % 8;
-      A.drawChar(ctx, A.charSheet(reward.hero.archetype), A.DIR.down, walkF,
-        CW / 2 - size / 2, CH / 2 - size / 2, size, A.RARITY_FILTER[reward.rarity.id]);
-
-      const face = A.faceOf(reward.hero.archetype);
-      if (face && stateT > 0.4) {
-        ctx.globalAlpha = Math.min(1, (stateT - 0.4) * 2.5);
-        const fp = 66;
-        ctx.strokeStyle = magicColor;
-        ctx.lineWidth = 3;
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(face, CW / 2 + size / 2 - 20, CH / 2 - size / 2, fp, fp);
-        ctx.strokeRect(CW / 2 + size / 2 - 20, CH / 2 - size / 2, fp, fp);
-      }
+      const px = 5, hx = CW / 2 - 22 * px, hy = CH / 2 - 26 * px + 20 + (1 - k) * 24;
+      ctx.fillStyle = 'rgba(4,3,10,.5)'; ctx.beginPath(); ctx.ellipse(CW / 2, hy + 49 * px, 11 * px, 3 * px, 0, 0, 7); ctx.fill();
+      // Llega de frente y, al presentarse, luce su gesto de ataque
+      const show = stateT > 1.1 && stateT < 1.7;
+      drawHero(ctx, reward.hero.archetype, reward.rarity.id, show ? ANIM.attack(0, (stateT - 1.1) / 0.6) : ANIM.idle(t), show ? 0 : 1, hx, hy, px);
 
       if (stateT > 0.8 && info.classList.contains('hidden')) {
         info.classList.remove('hidden');

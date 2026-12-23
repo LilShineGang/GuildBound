@@ -135,6 +135,6 @@ export const BIOMES = {
     key: { color: 0x9cc0ff, intensity: 1.5, pos: [-5, 9, 2.5] }, rim: { color: 0x7fb0ff, intensity: 1.6, pos: [3, 5, -7] },
     torch: { color: 0xff9a52, intensity: 17, distance: 13 }, lantern: { color: 0xffd9ae, intensity: 15 },
     mist: [0x6d7cc0, 0.2], motes: { color: 0xffc27a, n: 90 },
-    look: { bloom: 0.62, bloomThreshold: 0.8, exposure: 1.15, saturation: 1.0, contrast: 1.05, vignette: 0.85, shadowTint: 0xd4dcff, highTint: 0xfff3df },
+    look: { bloom: 0.62, bloomThreshold: 0.8, exposure: 1.38, saturation: 1.0, contrast: 1.05, vignette: 0.7, shadowTint: 0xd4dcff, highTint: 0xfff3df },
   },
 };

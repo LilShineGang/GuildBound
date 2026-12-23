@@ -176,10 +176,10 @@ export const BOSS_SKILL = { id: 'slam', name: 'Golpe Sísmico', every: 4 };
 
 // Monstruos por Era: `mon` es el número de sprite del pack
 export const ERA_MONSTERS = {
-  1: { pool: [1, 2, 3, 4], names: ['Morador', 'Acechador', 'Reptante', 'Carroñero'], boss: 21, bossName: 'Guardián de las Catacumbas' },
-  2: { pool: [5, 6, 7, 8], names: ['Brote Salvaje', 'Bestia del Musgo', 'Espora', 'Cazador Hundido'], boss: 20, bossName: 'Guardián del Bosque Hundido' },
-  3: { pool: [9, 10, 11, 12], names: ['Errante de Arena', 'Escarabajo', 'Espejismo', 'Tallador'], boss: 19, bossName: 'Guardián del Desierto' },
-  4: { pool: [13, 14, 15, 16, 17, 18], names: ['Eco Estelar', 'Vacío', 'Cometa Roto', 'Penumbra', 'Órbita', 'Susurro'], boss: 22, bossName: 'Guardián del Abismo' },
+  1: { pool: [1, 2, 3, 4], names: ['Centinela Óseo', 'Candil Errante', 'Murciélago de Cripta', 'Sabueso Óseo'], boss: 21, bossName: 'Coloso del Panteón' },
+  2: { pool: [5, 6, 7, 8], names: ['Sapo Miceliar', 'Ciervo Espino', 'Acechador de Lianas', 'Caracol Tocón'], boss: 20, bossName: 'Madre Sauce Ahogada' },
+  3: { pool: [9, 10, 11, 12], names: ['Escorpión de Cristal', 'Gusano de Dunas', 'Djinn Espejismo', 'Buitre Vidriado'], boss: 19, bossName: 'Esfinge de Cuarzo' },
+  4: { pool: [13, 14, 15, 16, 17, 18], names: ['Medusa del Vacío', 'Polilla de Ojos Estelares', 'Caballero Astral', 'Luna Vigía', 'Sierpe Cometa', 'Oráculo del Astrolabio'], boss: 22, bossName: 'Soberano del Eclipse' },
 };
 
 // --- Salas del gremio: lo que se compra con Reputación. Se conservan entre Eras ---

@@ -4,19 +4,19 @@
 // enemigos, PV, daño y muertes salen de G.state / G.onCombat.
 // ============================================================
 import * as THREE from './vendor/three.module.min.js';
-import * as A from './assets.js';
 import * as audio from './audio.js';
 import { getStage, webglAvailable } from './hd2d/stage.js';
 import { createDiorama } from './hd2d/diorama.js';
 import { BIOMES } from './hd2d/biomes.js';
 import { Actor, glowSprite, spriteSheet } from './hd2d/kit.js';
+import { fxCanvas, FX_SIZE } from './hd2d/fx.js';
 import { heroDef, monsterDef } from './hd2d/cast.js';
-import { createCombatFeed } from './combatFeed.js';
 
 const RANGED = { mage: 0x9f7bff, cleric: 0xffe9a0, ranger: 0xb8ff9a };
-const HIT_FX = { warrior: 1, rogue: 2, ranger: 3, mage: 4, cleric: 6 };
+const HIT_FX = { warrior: ['slash', 'steel'], rogue: ['claws', 'steel'], ranger: ['star', 'leaf'], mage: ['nova', 'arcane'], cleric: ['star', 'holy'] };
 const HERO_COLOR = { warrior: '#ffd166', rogue: '#ffb38a', ranger: '#c3f584', mage: '#c9b0ff', cleric: '#fff0b0' };
-const PARTY_X = { front: -1.5, mid: -3.0, back: -4.4 };
+const ORDER = { front: 0, mid: 1, back: 2 };
+const SPOTS = [[-1.4, 0.45], [-2.95, -0.6], [-4.25, 0.75]]; // vanguardia → retaguardia
 const FOE_SPOTS = [[1.9, 0.2], [3.5, -0.9], [3.9, 1.2], [5.3, 0.1]];
 const ease = k => 1 - (1 - k) ** 3;
 
@@ -28,7 +28,8 @@ export function attachDungeonScene(container, G) {
   }
   const stage = getStage(), era = G.eraData();
   const dio = createDiorama(BIOMES[era.id] ?? BIOMES[1]);
-  const feed = createCombatFeed(G);
+  const queue = [];
+  const off = G.onCombat(ev => { queue.push(ev.type === 'spawn' ? { ...ev, enemies: ev.enemies.map(e => ({ ...e })) } : ev); if (queue.length > 60) queue.splice(0, 30); });
 
   const hud = document.createElement('canvas'); hud.className = 'scene-hud';
   const banner = document.createElement('div'); banner.className = 'scene-banner';
@@ -46,11 +47,11 @@ export function attachDungeonScene(container, G) {
 
   // ---------- Actores ----------
   function syncParty() {
-    const live = feed.party();
+    const live = G.state.dungeon.running ? G.state.dungeon.combat?.party ?? [] : [];
     const list = live.length ? live.map(p => ({ h: p.hero, p })) : G.state.team.filter(Boolean).map(id => ({ h: G.heroById(id) })).filter(o => o.h);
-    const keep = new Set(), used = {};
-    for (const { h, p } of list) {
-      const arch = G.archetypeById(h.archetype), pos = arch.position, k = used[pos] = (used[pos] ?? -1) + 1;
+    const keep = new Set(), rank = o => ORDER[G.archetypeById(o.h.archetype).position];
+    list.sort((a, b) => rank(a) - rank(b));
+    list.forEach(({ h, p }, i) => {
       keep.add(h.id);
       let u = heroes.get(h.id);
       if (!u) {
@@ -58,15 +59,15 @@ export function attachDungeonScene(container, G) {
         u = { id: h.id, def, actor, arch: h.archetype, act: null, ph: Math.random() * 3, hurt: 0 };
         dio.scene.add(actor); heroes.set(h.id, u);
       }
-      u.home = [PARTY_X[pos] - k * 0.75, { front: 0.5, mid: -0.45, back: 0.9 }[pos] + (k % 2 ? -1.25 : 0) * (k ? 1 : 0)];
+      u.home = SPOTS[i] ?? SPOTS[2];
       u.p = p; u.down = p ? p.hp <= 0 : false;
-    }
+    });
     for (const [id, u] of heroes) if (!keep.has(id)) { dio.scene.remove(u.actor); u.actor.dispose(); heroes.delete(id); }
   }
 
   function spawnFoe(e, i, n) {
     if (foes.has(e.uid)) return;
-    const def = monsterDef(e.mon, e.boss), actor = new Actor(def.sheet, def.height, { selfLight: 0.14, aura: e.boss ? '#ff4a3a' : null });
+    const def = monsterDef(e.mon, e.boss), actor = new Actor(def.sheet, def.height, { selfLight: 0.32, aura: e.boss ? '#ff4a3a' : null });
     const spot = e.boss ? [3.1, 0] : FOE_SPOTS[i % 4];
     foes.set(e.uid, { id: e.uid, e, def, actor, home: spot, enter: 0, act: null, ph: Math.random() * 3, shown: e.hp, lag: e.hp, hurt: 0, dead: 0, boss: e.boss, pending: 0 });
     dio.scene.add(actor);
@@ -80,13 +81,12 @@ export function attachDungeonScene(container, G) {
     numbers.push({ p: head(u), txt, color, big, t: 0, dx: (Math.random() - 0.5) * 0.5 });
     if (numbers.length > 30) numbers.shift();
   }
-  function burst(n, pos, size) {
-    const img = A.get('fx' + n); if (!img) return;
-    const fh = img.naturalHeight, sheet = spriteSheet('fx' + n, img, fh, fh);
-    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: sheet.map.clone(), transparent: true, depthWrite: false, color: new THREE.Color(1.7, 1.7, 1.7) }));
-    m.material.map.repeat.set(1 / sheet.cols, 1); m.material.map.needsUpdate = true;
-    m.position.copy(pos); m.position.z += 0.4; m.scale.setScalar(size); m.renderOrder = 6; dio.scene.add(m);
-    fx.push({ m, n: sheet.cols, t: 0, dur: 0.38 });
+  function burst([kind, pal], pos, size) {
+    const sheet = spriteSheet(`fx/${kind}/${pal}`, fxCanvas(kind, pal), FX_SIZE, FX_SIZE);
+    const map = sheet.map.clone(); map.repeat.set(1 / sheet.cols, 1); map.needsUpdate = true;
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false, color: new THREE.Color().setScalar(pal === 'smoke' ? 0.5 : 1.15) }));
+    m.position.copy(pos); m.position.z += 0.5; m.scale.setScalar(size); m.renderOrder = 6; dio.scene.add(m);
+    fx.push({ m, n: sheet.cols, t: 0, dur: 0.34 });
   }
   function flashLight(pos, color, power) { dio.fxLight.color.set(color); dio.fxLight.position.copy(pos).add({ x: 0, y: 0.4, z: 1.2 }); dio.fxLight.intensity = power; }
   function bolt(from, to, color, hit) {
@@ -103,7 +103,7 @@ export function attachDungeonScene(container, G) {
     else if (ev.type === 'heal') {
       const u = heroes.get(ev.to), s = heroes.get(ev.from); if (!u) return;
       if (s) s.act = { t: 0, dur: 0.4, kind: 'cast' };
-      later(0.16, () => { number(u, '+' + ev.amount, '#8dffa8', false); burst(6, chest(u), 1.9); flashLight(chest(u), 0x9dffb0, 22); });
+      later(0.16, () => { number(u, '+' + ev.amount, '#8dffa8', false); burst(['rise', 'leaf'], chest(u), 2.8); flashLight(chest(u), 0x9dffb0, 22); });
     } else if (ev.type === 'ko' && ev.side === 'enemy') { const f = foes.get(ev.id); if (f) f.ko = true; }
     else if (ev.type === 'end' && ev.reason === 'defeat') showBanner('Expedición derrotada', true);
   }
@@ -117,8 +117,8 @@ export function attachDungeonScene(container, G) {
       b.pending--; b.hurt = 1;
       if (b.shown !== undefined) b.shown = Math.max(0, b.shown - ev.dmg);
       number(b, ev.crit ? ev.dmg + '!' : String(ev.dmg), mine ? (ev.crit ? '#fff3b0' : HERO_COLOR[a?.arch] ?? '#ffffff') : '#ff8a7a', ev.crit);
-      burst(mine ? HIT_FX[a?.arch] ?? 1 : 5, chest(b), (ev.crit ? 2.5 : 1.8) * (b.boss ? 1.4 : 1));
-      flashLight(chest(b), mine ? ranged || 0xffd9a0 : 0xff6a4a, ev.crit ? 60 : 30);
+      burst(mine ? HIT_FX[a?.arch] ?? ['star', 'steel'] : ['claws', 'blood'], chest(b), (ev.crit ? 3.4 : 2.5) * (b.boss ? 1.35 : 1));
+      flashLight(chest(b), mine ? ranged || 0xffd9a0 : 0xff6a4a, (ev.crit ? 60 : 30) * (b.boss ? 0.45 : 1));
       dio.cam.shake = Math.min(1, dio.cam.shake + (ev.crit ? 0.65 : mine ? 0.22 : 0.35));
       audio.sfx('hit', ev.crit ? 0.32 : 0.18);
     };
@@ -147,7 +147,7 @@ export function attachDungeonScene(container, G) {
     u.hurt = Math.max(0, u.hurt - dt * 4.5);
     x -= dir * u.hurt * 0.22;
     a.position.set(x, 0, z); a.mesh.position.y = y;
-    a.fx.uFlash.value = u.hurt > 0.55 ? (u.hurt - 0.55) * 1.7 : 0;
+    a.fx.uFlash.value = u.hurt > 0.6 ? (u.hurt - 0.5) * (u.boss ? 0.5 : 0.9) : 0;
     a.fx.uFlashCol.value.set(dir > 0 ? 0xff7060 : 0xffffff);
     const br = anim === 'idle' ? Math.sin(t * 2.6 + u.ph) * 0.018 : 0;
     a.mesh.scale.set(1 - br, 1 + br, 1);
@@ -159,11 +159,13 @@ export function attachDungeonScene(container, G) {
   function update(dt, t) {
     const d = G.state.dungeon;
     syncParty();
-    for (const ev of feed.drain()) play(ev);
+    // Con la pestaña oculta los sucesos se acumulan: al volver solo cuenta el estado actual
+    if (queue.length > 24) queue.length = 0;
+    for (const ev of queue.splice(0)) play(ev);
     for (let i = timers.length - 1; i >= 0; i--) if ((timers[i].s -= dt) <= 0) timers.splice(i, 1)[0].f();
 
     // Los enemigos existen mientras el combate los tenga con vida
-    const real = feed.enemies(), byId = new Map(real.map(e => [e.uid, e]));
+    const real = d.running && d.combat?.enemies || [], byId = new Map(real.map(e => [e.uid, e]));
     real.forEach((e, i) => { if (!foes.has(e.uid) && e.hp > 0) spawnFoe(e, i, real.length); });
     const fighting = [...foes.values()].some(f => !f.dead);
     const target = d.running && !fighting ? 3.1 : 0;
@@ -183,7 +185,7 @@ export function attachDungeonScene(container, G) {
       const e = byId.get(f.id); if (e) f.e = e;
       const gone = !e || e.hp <= 0;
       if (gone && !f.pending && !f.dead) {
-        if (d.running || f.ko) { f.dead = 0.001; f.shown = 0; audio.sfx('kill', 0.25); burst(5, chest(f), f.boss ? 5 : 2.6); if (f.boss) { dio.cam.shake = 1; flashLight(chest(f), 0xffd9a0, 120); } }
+        if (d.running || f.ko) { f.dead = 0.001; f.shown = 0; audio.sfx('kill', 0.25); burst(['puff', 'smoke'], chest(f), f.boss ? 6 : 3); if (f.boss) { dio.cam.shake = 1; flashLight(chest(f), 0xffd9a0, 120); } }
         else { removeFoe(f); continue; }
       }
       if (e && !f.pending) f.shown = Math.max(0, e.hp);
@@ -211,7 +213,7 @@ export function attachDungeonScene(container, G) {
     zoomT = Math.max(0, zoomT - dt * 0.5);
     const boss = [...foes.values()].find(f => f.boss);
     dio.cam.zoom += ((boss ? 1.04 : fighting ? 0.93 : 1) - dio.cam.zoom) * Math.min(1, dt * 1.6);
-    dio.cam.panX += ((fighting ? 0.45 : -0.5) - dio.cam.panX) * Math.min(1, dt * 1.6);
+    dio.cam.panX += ((fighting ? 0.25 : -0.5) - dio.cam.panX) * Math.min(1, dt * 1.6);
     dio.lantern.position.x = -2.4; dio.tick(dt, t, speed * dt);
 
     // Interfaz
@@ -254,7 +256,7 @@ export function attachDungeonScene(container, G) {
 
   const view = {
     scene: dio.scene, camera: dio.camera, look: dio.look, update, resize: dio.resize,
-    dispose() { feed.close(); heroes.forEach(u => u.actor.dispose()); foes.forEach(f => f.actor.dispose()); dio.dispose(); },
+    dispose() { off(); heroes.forEach(u => u.actor.dispose()); foes.forEach(f => f.actor.dispose()); dio.dispose(); },
     debug: { heroes, foes, dio },
   };
   stage.mount(container, view);

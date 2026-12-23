@@ -151,7 +151,7 @@ function shield(f, S, x, y, front = false, back = false) {
   const w = front ? 4.6 : back ? 4.4 : 3.6, h = 6;
   f.poly([[x - w, y - h], [x + w, y - h], [x + w, y + 1], [x, y + h], [x - w, y + 1]], S.trim, { round: 0.5 });
   f.poly([[x - w + 1.4, y - h + 1.4], [x + w - 1.4, y - h + 1.4], [x + w - 1.4, y + 0.4], [x, y + h - 2], [x - w + 1.4, y + 0.4]], S.cloth, { round: 0.8, light: 0.2 });
-  f.line(x, y - h + 2, x, y + 2, S.trim, 4).line(x - 2, y - 1, x + 2, y - 1, S.trim, 4);
+  f.line(x - 2, y - 1, x, y - 3, S.trim, 4).line(x, y - 3, x + 2, y - 1, S.trim, 3).line(x - 2, y + 2, x, y, S.trim, 4).line(x, y, x + 2, y + 2, S.trim, 3); // doble cabrio del gremio
 }
 function bow(f, x, y, draw) {
   f.begin(); for (let i = -9; i <= 9; i++) { const k = 1 - (i / 9) ** 2; f.px(x + k * 4 - 1, y + i, 'wood', 3).px(x + k * 4 - 2, y + i, 'wood', 1); }

@@ -3,6 +3,8 @@
 // nombre de sección, y pantalla de carga inicial con progreso.
 // ============================================================
 import * as audio from './audio.js';
+import { drawHero } from './heroVisual.js';
+import { ANIM } from './hd2d/people.js';
 
 const SECTION_TITLES = {
   tavern: 'La Taberna del Gremio',
@@ -11,6 +13,7 @@ const SECTION_TITLES = {
   recruit: 'Reclutamiento',
   era: 'Estandarte del Gremio',
   guild: 'Crónica del Gremio',
+  inventory: 'Almacén de Objetos',
 };
 
 let overlay = null;
@@ -70,11 +73,26 @@ export function showBootScreen() {
     <div class="boot-inner">
       <h1 class="boot-title">GUILDBOUND</h1>
       <div class="boot-sub">— La Taberna del Gremio —</div>
+      <div class="boot-heroes"></div>
       <div class="boot-bar"><div class="boot-fill"></div></div>
       <div class="boot-pct">0%</div>
       <div class="boot-tip">${TIPS[Math.floor(Math.random() * TIPS.length)]}</div>
     </div>`;
   document.body.appendChild(boot);
+  const parade = [['warrior', 'rare'], ['mage', 'epic'], ['cleric', 'rare'], ['rogue', 'common'], ['ranger', 'uncommon']];
+  parade.forEach(([a, r], i) => {
+    const c = document.createElement('canvas');
+    c.width = 96; c.height = 104;
+    boot.querySelector('.boot-heroes').appendChild(c);
+    const ctx = c.getContext('2d');
+    const step = now => {
+      if (!c.isConnected) return;
+      ctx.clearRect(0, 0, 96, 104);
+      drawHero(ctx, a, r, ANIM.walk(now / 1000 + i * 0.13), 0, 0, 0, 2);
+      requestAnimationFrame(step);
+    };
+    step(performance.now());
+  });
   return {
     progress(p) {
       boot.querySelector('.boot-fill').style.width = `${Math.round(p * 100)}%`;
