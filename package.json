@@ -1,9 +1,11 @@
 {
   "name": "guildbound",
   "private": true,
+  "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "balance": "node tools/balance.mjs"
   },
   "engines": { "node": ">=22.7" }
 }

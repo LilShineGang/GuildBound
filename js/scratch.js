@@ -1,28 +1,34 @@
 // ============================================================
 // Componente scratch-reveal reutilizable — el momento más pulido
 // del juego (pilar de diseño nº3). Se usa para: pulls de
-// reclutamiento y (futuro) recompensas diarias / de Era.
+// reclutamiento y recompensas diarias / de Era.
 // ============================================================
 import { renderHeroCanvas } from './sprites.js';
+import * as A from './assets.js';
 
-// Abre el overlay de revelado. reward = { hero, isNew, rarity, archetype, maxed }
+// Abre el overlay de revelado. Dos formas de reward:
+//   héroe:  { hero, isNew, rarity, archetype, maxed }
+//   premio: { title, name, sub, color, icon }  (icon: clave de imagen de assets.js)
 // onDone se llama al cerrar.
 export function openScratchReveal(reward, onDone) {
+  const prize = !reward.hero;
+  const rarityId = prize ? 'legendary' : reward.rarity.id;
+  const color = prize ? reward.color : reward.rarity.color;
   const overlay = document.createElement('div');
   overlay.className = 'scratch-overlay';
   overlay.innerHTML = `
-    <div class="scratch-card" data-rarity="${reward.rarity.id}">
+    <div class="scratch-card" data-rarity="${rarityId}">
       <div class="scratch-stage">
         <canvas class="scratch-hero" width="280" height="320"></canvas>
         <canvas class="scratch-mask" width="280" height="320"></canvas>
       </div>
       <div class="scratch-info hidden">
-        <div class="scratch-rarity" style="color:${reward.rarity.color}">${reward.rarity.name}</div>
-        <div class="scratch-name">${reward.archetype.name}</div>
+        <div class="scratch-rarity" style="color:${color}">${prize ? reward.title : reward.rarity.name}</div>
+        <div class="scratch-name">${prize ? reward.name : reward.archetype.name}</div>
         <div class="scratch-sub"></div>
         <button class="btn btn-primary scratch-close">Continuar</button>
       </div>
-      <div class="scratch-hint">✦ Rasca para revelar a tu recluta ✦</div>
+      <div class="scratch-hint">✦ Rasca para revelar ${prize ? 'tu premio' : 'a tu recluta'} ✦</div>
     </div>`;
   document.body.appendChild(overlay);
 
@@ -33,7 +39,9 @@ export function openScratchReveal(reward, onDone) {
   const hint = overlay.querySelector('.scratch-hint');
   const sub = overlay.querySelector('.scratch-sub');
 
-  if (reward.maxed) {
+  if (prize) {
+    sub.textContent = reward.sub;
+  } else if (reward.maxed) {
     sub.textContent = '¡Estrellas al máximo! Compensación en oro.';
   } else if (reward.isNew) {
     sub.textContent = '¡Nuevo héroe se une al gremio!';
@@ -46,8 +54,24 @@ export function openScratchReveal(reward, onDone) {
   const t0 = performance.now();
   function animate() {
     if (!running) return;
-    renderHeroCanvas(heroCanvas, reward.hero.archetype, reward.rarity, (performance.now() - t0) / 1000);
+    if (prize) drawPrize((performance.now() - t0) / 1000);
+    else renderHeroCanvas(heroCanvas, reward.hero.archetype, reward.rarity, (performance.now() - t0) / 1000);
     requestAnimationFrame(animate);
+  }
+  function drawPrize(t) {
+    const ctx = heroCanvas.getContext('2d');
+    const { width: w, height: h } = heroCanvas;
+    ctx.clearRect(0, 0, w, h);
+    const g = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, 150 + Math.sin(t * 2) * 10);
+    g.addColorStop(0, color + '88');
+    g.addColorStop(1, color + '00');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    const icon = A.get(reward.icon);
+    if (!icon?.naturalWidth) return;
+    ctx.imageSmoothingEnabled = false;
+    const size = 128;
+    ctx.drawImage(icon, w / 2 - size / 2, h / 2 - size / 2 + Math.sin(t * 3) * 5, size, size);
   }
   animate();
 
@@ -76,6 +100,7 @@ export function openScratchReveal(reward, onDone) {
     const x = ((clientX - r.left) / r.width) * mask.width;
     const y = ((clientY - r.top) / r.height) * mask.height;
     mctx.globalCompositeOperation = 'destination-out';
+    mctx.fillStyle = '#000'; // borra del todo: el alfa del relleno manda
     mctx.beginPath();
     mctx.arc(x, y, 26, 0, Math.PI * 2);
     mctx.fill();
@@ -112,11 +137,11 @@ export function openScratchReveal(reward, onDone) {
 
   // Explosión de partículas al revelar
   function burst() {
-    const n = { common: 8, uncommon: 12, rare: 18, epic: 28, legendary: 42, mythic: 60 }[reward.rarity.id] ?? 10;
+    const n = { common: 8, uncommon: 12, rare: 18, epic: 28, legendary: 42, mythic: 60 }[rarityId] ?? 10;
     for (let i = 0; i < n; i++) {
       const p = document.createElement('div');
       p.className = 'burst-particle';
-      p.style.background = reward.rarity.color;
+      p.style.background = color;
       p.style.left = '50%';
       p.style.top = '40%';
       const ang = Math.random() * Math.PI * 2;

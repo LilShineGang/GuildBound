@@ -1,7 +1,9 @@
 // ============================================================
 // Guildbound (beta web) — lógica de juego
 // ============================================================
-import { RARITIES, RARITY_CAP_BY_ERA, ARCHETYPES, SYNERGIES, ERAS, ECON, STORAGE_KEY, EQUIPMENT_TIERS, EQUIPMENT_ITEMS } from './data.js';
+import { RARITIES, RARITY_CAP_BY_ERA, ARCHETYPES, SYNERGIES, ERAS, ECON, STORAGE_KEY, EQUIPMENT_TIERS, EQUIPMENT_ITEMS,
+  HALLS, HALL, CONTRACT_TYPES, ACHIEVEMENTS, DAILY_TOKENS } from './data.js';
+import { spawnEnemies, enemyPower, stepCombat } from './combat.js';
 
 let nextHeroId = 1;
 let nextEquipId = 1;
@@ -11,11 +13,9 @@ let nextEquipId = 1;
 function freshCombat() {
   return {
     active: false,
-    enemyHp: 0,
-    enemyMaxHp: 0,
-    enemyName: '',
-    enemyMon: 0,
-    party: [],           // { hero, hp, maxHp, stats, turnCd }
+    time: 0,             // segundos de combate en este piso
+    party: [],           // { hero, position, hp, maxHp, stats, turnCd, actions, guard }
+    enemies: [],         // { uid, mon, name, boss, position, hp, maxHp, stats, turnCd, actions }
   };
 }
 
@@ -28,6 +28,10 @@ function freshDungeon(log = []) {
     log,
     combat: freshCombat(),
   };
+}
+
+function freshStats() {
+  return { maxDepth: 0, kills: 0, bosses: 0, floors: 0, crits: 0, contracts: 0, synergiesUsed: [] };
 }
 
 export const state = {
@@ -44,7 +48,27 @@ export const state = {
   totalPulls: 0,
   lastSeen: Date.now(),
   eraHistory: [],        // [{era, depth, when}] — narrativa del gremio
+  stats: freshStats(),   // contadores de por vida (logros y encargos)
+  halls: {},             // { idSala: nivel }
+  contracts: [],         // [{ id, type, goal, progress, reward: { rep, tokens } }]
+  achievements: [],      // ids de logros ya cobrados
+  daily: { last: null, streak: 0 }, // último día cobrado, 'AAAA-MM-DD' local
 };
+
+// ---------- Eventos de combate ----------
+// La escena escucha aquí. Se emiten en el instante en que ocurren, dentro de tick().
+const listeners = new Set();
+export function onCombat(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+function emit(ev) {
+  record(ev);
+  // Un fallo de la escena no debe parar la simulación
+  for (const fn of listeners) {
+    try { fn(ev); } catch (err) { console.error(err); }
+  }
+}
 
 // ---------- Utilidades ----------
 export function eraData() { return ERAS[Math.min(state.era, ERAS.length) - 1]; }
@@ -65,39 +89,48 @@ export function equipStats(equipId) {
     if (!base || !tier) return null;
 
     const s = {};
-    for (const [k, v] of Object.entries(base.stats)) {
-        s[k] = Math.round(v * tier.mult * globalMult());
-    }
+    for (const [k, v] of Object.entries(base.stats)) s[k] = Math.round(v * tier.mult);
     return { name: `${base.name} ${tier.name}`, stats: s, type: base.type };
 }
 
+// Ficha del héroe. El equipo suma a la base, así que mejora con el nivel y no
+// se queda atrás. La velocidad no escala con nivel, rareza ni estrellas.
 export function heroStats(hero) {
-  const arch = archetypeById(hero.archetype);
-  const rar = rarityById(hero.rarity);
-  const mult = rar.statMult
+  const base = { ...archetypeById(hero.archetype).baseStats };
+  for (const slot of ['arma', 'armadura']) {
+    const item = equipStats(hero.equipment?.[slot]);
+    if (item) for (const [k, v] of Object.entries(item.stats)) base[k] = (base[k] || 0) + v;
+  }
+  const mult = rarityById(hero.rarity).statMult
     * (1 + ECON.levelStatGain * (hero.level - 1))
     * (1 + ECON.starStatGain * hero.stars);
-  const s = {};
-  for (const [k, v] of Object.entries(arch.baseStats)) s[k] = Math.round(v * mult);
-
-  // Añadir stats de equipo si tiene
-  if (hero.equipment) {
-      if (hero.equipment.arma) {
-          const w = equipStats(hero.equipment.arma);
-          if (w) for (const [k, v] of Object.entries(w.stats)) s[k] = (s[k] || 0) + v;
-      }
-      if (hero.equipment.armadura) {
-          const a = equipStats(hero.equipment.armadura);
-          if (a) for (const [k, v] of Object.entries(a.stats)) s[k] = (s[k] || 0) + v;
-      }
-  }
-
-  return s;
+  return {
+    hp: Math.round(base.hp * mult),
+    atk: Math.round(base.atk * mult),
+    def: Math.round(base.def * mult),
+    spd: base.spd,
+  };
 }
 
-export function heroPower(hero) {
+// Stats con los que se pelea de verdad: ficha × Era × salas × sinergia.
+export function combatStats(hero, syn = activeSynergy()) {
   const s = heroStats(hero);
-  return Math.round(s.hp * 0.25 + s.atk * 3 + s.def * 2 + s.spd * 1.5);
+  const era = globalMult();
+  const hall = 1 + hallBonus('training');
+  const b = syn?.bonus ?? {};
+  return {
+    hp: Math.round(s.hp * era * hall * (b.hpMult ?? 1)),
+    atk: Math.round(s.atk * era * hall * (b.atkMult ?? 1)),
+    def: Math.round(s.def * era * (b.defMult ?? 1)),
+    spd: s.spd * (b.spdMult ?? 1),
+    crit: b.critChance ?? 0,
+  };
+}
+
+export function statPower(s) { return s.hp * 0.25 + s.atk * 3 + s.def * 2 + s.spd * 1.5; }
+
+export function heroPower(hero) {
+  return Math.round(statPower(heroStats(hero)));
 }
 
 export function levelUpCost(hero) {
@@ -132,43 +165,11 @@ export function activeSynergy() {
   return null;
 }
 
+// Suma de lo que cada miembro lleva al combate: si sube aquí, sube en la pelea.
 export function teamPower() {
-  const members = state.team.filter(Boolean).map(heroById).filter(Boolean);
-  if (members.length === 0) return 0;
-  let hp = 0, atk = 0, def = 0, spd = 0;
-
-  // Bonus de rol: dar más importancia al rol según las stats base
-  // Tanques (alta vida/defensa) absorben más, Daño pega más, Healers escalan con el total.
-  for (const h of members) {
-    const s = heroStats(h);
-    const arch = archetypeById(h.archetype);
-
-    // Multiplicadores por posición para simular roles en combate automático
-    let hpMult = 1, atkMult = 1, defMult = 1;
-    if (arch.position === 'front') {
-      hpMult = 1.3; // Tanques aguantan más
-      defMult = 1.3;
-    } else if (arch.position === 'back' && arch.role !== 'Sanadora') {
-      atkMult = 1.3; // DPS frágiles pero pegan duro
-    } else if (arch.role === 'Sanadora') {
-      // Healers aumentan el HP efectivo de todo el equipo
-      hp += s.atk * 2.5;
-    }
-
-    hp += s.hp * hpMult;
-    atk += s.atk * atkMult;
-    def += s.def * defMult;
-    spd += s.spd;
-  }
-
   const syn = activeSynergy();
-  if (syn) {
-    hp *= syn.bonus.hpMult ?? 1;
-    atk *= syn.bonus.atkMult ?? 1;
-    def *= syn.bonus.defMult ?? 1;
-    spd *= syn.bonus.spdMult ?? 1;
-  }
-  return Math.round((hp * 0.25 + atk * 3 + def * 2 + spd * 1.5) * globalMult());
+  return Math.round(state.team.filter(Boolean).map(heroById).filter(Boolean)
+    .reduce((sum, h) => sum + statPower(combatStats(h, syn)), 0));
 }
 
 // ---------- Gacha ----------
@@ -201,7 +202,9 @@ export function doPull() {
   const rarity = rollRarity();
   const isEpicPlus = RARITIES.indexOf(rarity) >= 3;
   state.pityCounter = isEpicPlus ? 0 : state.pityCounter + 1;
-  const archetype = ARCHETYPES[Math.floor(Math.random() * ARCHETYPES.length)];
+  // El primer recluta nunca es Clériga: sola no gana el primer piso
+  const recruits = state.heroes.length ? ARCHETYPES : ARCHETYPES.filter(a => a.id !== 'cleric');
+  const archetype = recruits[Math.floor(Math.random() * recruits.length)];
   // Duplicado: mismo arquetipo + misma rareza → estrella
   const dup = state.heroes.find(h => h.archetype === archetype.id && h.rarity === rarity.id);
   if (dup && dup.stars < ECON.maxStars) {
@@ -248,41 +251,47 @@ export function equipItem(heroId, equipId) {
     return true;
 }
 
-// ---------- Mazmorra (auto-battle v0: comparación de poder) ----------
-export function enemyPowerAt(floor) {
-  return Math.round(ECON.enemyPowerBase * Math.pow(ECON.enemyPowerGrowth, floor - 1));
-}
+// ---------- Mazmorra (las reglas de la pelea están en combat.js) ----------
+export const enemyPowerAt = enemyPower;
 
 export function floorRewards(floor) {
   const mult = globalMult();
   return {
-    gold: Math.round(ECON.goldPerFloorBase * Math.pow(ECON.goldPerFloorGrowth, floor - 1) * mult),
+    gold: Math.round(ECON.goldPerFloorBase * Math.pow(ECON.goldPerFloorGrowth, floor - 1) * mult * (1 + hallBonus('treasury'))),
     rep: ECON.repPerFloor * floor * 0.2 * mult,
     tokens: floor % ECON.bossEvery === 0 ? ECON.tokensPerBossFloor : 0,
   };
 }
 
 export function startRun() {
-  if (state.team.filter(Boolean).length === 0) return false;
-  state.dungeon.running = true;
-  state.dungeon.floor = 1;
-  state.dungeon.floorProgress = 0;
-  state.dungeon.log = [`La expedición entra en ${eraData().biome.name}...`];
-
-  // Inicializar party
-  state.dungeon.combat.party = state.team.filter(Boolean).map(id => {
-      const h = heroById(id);
-      const s = heroStats(h);
-      return { hero: h, hp: s.hp, maxHp: s.hp, stats: s, turnCd: 0 };
+  const members = state.team.filter(Boolean).map(heroById).filter(Boolean);
+  if (members.length === 0) return false;
+  const d = state.dungeon;
+  d.running = true;
+  d.floor = 1;
+  d.floorProgress = 0;
+  d.log = [`La expedición entra en ${eraData().biome.name}...`];
+  d.combat = freshCombat();
+  d.combat.synergy = activeSynergy()?.id ?? null;
+  const syn = activeSynergy();
+  d.combat.party = members.map(hero => {
+    const stats = combatStats(hero, syn);
+    return { hero, position: archetypeById(hero.archetype).position, hp: stats.hp, maxHp: stats.hp, stats, turnCd: 0, actions: 0, guard: 0 };
   });
-  state.dungeon.combat.active = false;
+  emit({ type: 'floor', floor: 1, boss: false });
   return true;
 }
 
 export function stopRun() {
-  state.dungeon.running = false;
-  state.dungeon.floorProgress = 0;
-  state.dungeon.combat.active = false;
+  if (state.dungeon.running) endRun('retreat');
+}
+
+function endRun(reason) {
+  const d = state.dungeon;
+  d.running = false;
+  d.floorProgress = 0;
+  d.combat.active = false;
+  emit({ type: 'end', reason });
 }
 
 function log(msg) {
@@ -290,135 +299,174 @@ function log(msg) {
   if (state.dungeon.log.length > 30) state.dungeon.log.shift();
 }
 
-function spawnEnemy(floor) {
-    const isBoss = floor % ECON.bossEvery === 0;
-    const ep = enemyPowerAt(floor);
-    // Convertir el poder enemigo en HP/Atk rudimentario
-    const maxHp = Math.round(ep * (isBoss ? 4 : 1.5));
-    const atk = Math.round(ep * 0.2);
-
-    state.dungeon.combat.active = true;
-    state.dungeon.combat.enemyHp = maxHp;
-    state.dungeon.combat.enemyMaxHp = maxHp;
-    state.dungeon.combat.enemyName = isBoss ? 'Guardián del Bioma' : 'Monstruo Local';
-    state.dungeon.combat.enemyStats = { hp: maxHp, atk, def: Math.round(ep * 0.1), spd: 10 };
-    state.dungeon.combat.enemyTurnCd = 0;
+// Registro legible + contadores de logros y encargos, a partir de los eventos
+function record(ev) {
+  const name = id => archetypeById(heroById(id)?.archetype)?.name ?? '';
+  const st = state.stats;
+  if (ev.type === 'skill') {
+    log(ev.side === 'hero' ? `✨ ${name(ev.from)} usa ${ev.name}.` : `⚔️ ¡El jefe usa ${ev.name}!`);
+  } else if (ev.type === 'attack' && ev.side === 'hero' && ev.crit) {
+    st.crits += 1;
+    advance('crits');
+    log(`🗡️ ¡Crítico! ${name(ev.from)} inflige ${fmt(ev.dmg)}.`);
+  } else if (ev.type === 'ko' && ev.side === 'hero') {
+    log(`☠️ ${name(ev.id)} ha caído.`);
+  } else if (ev.type === 'ko') {
+    st.kills += 1;
+    advance('kills');
+  }
 }
 
-// Avanza la mazmorra dt segundos
+function rollDrop() {
+  if (Math.random() >= 0.4) return null;
+  return grantItem(Math.floor(Math.random() * Math.min(EQUIPMENT_TIERS.length, state.era)));
+}
+
+function grantItem(tierIdx) {
+  const b = EQUIPMENT_ITEMS[Math.floor(Math.random() * EQUIPMENT_ITEMS.length)];
+  const t = EQUIPMENT_TIERS[Math.min(tierIdx, EQUIPMENT_TIERS.length - 1)];
+  state.inventory.push({ id: nextEquipId++, baseId: b.id, tierId: t.id });
+  return { name: `${b.name} ${t.name}`, baseId: b.id };
+}
+
+function clearFloor() {
+  const d = state.dungeon;
+  const floor = d.floor;
+  const boss = floor % ECON.bossEvery === 0;
+  const rewards = floorRewards(floor);
+  state.gold += rewards.gold;
+  state.reputation += rewards.rep;
+  state.tokens += rewards.tokens;
+
+  const drop = boss ? rollDrop() : null;
+  if (drop) d.lastDrop = { ...drop, time: Date.now() };
+  if (boss) log(`👑 Piso ${floor} superado: +${fmt(rewards.gold)} oro, +${rewards.tokens} ficha(s).${drop ? ` 🎁 ¡Encontraste ${drop.name}!` : ''}`);
+
+  const st = state.stats;
+  st.floors += 1;
+  advance('floors');
+  if (boss) { st.bosses += 1; advance('bosses'); }
+  if (d.combat.synergy) {
+    advance('synergy');
+    if (!st.synergiesUsed.includes(d.combat.synergy)) st.synergiesUsed.push(d.combat.synergy);
+  }
+  d.bestDepth = Math.max(d.bestDepth, floor);
+  st.maxDepth = Math.max(st.maxDepth, floor);
+
+  d.combat.active = false;
+  d.floorProgress = 0;
+  emit({ type: 'clear', floor, rewards, drop });
+
+  const heal = ECON.floorHeal + hallBonus('infirmary');
+  for (const p of d.combat.party) {
+    if (p.hp > 0) p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * heal));
+  }
+  d.floor += 1;
+  d.combat.enemies = [];
+  emit({ type: 'floor', floor: d.floor, boss: d.floor % ECON.bossEvery === 0 });
+}
+
 function tickDungeon(dt) {
   const d = state.dungeon;
   if (!d.running) return;
-
-  if (!d.combat.active) {
-      // Avanzar por el pasillo
-      d.floorProgress += (dt / ECON.floorTimeSec) * 2; // Más rápido fuera de combate
-      if (d.floorProgress >= 0.9) {
-          spawnEnemy(d.floor);
-      }
-      return;
+  const c = d.combat;
+  if (!c.active) {
+    d.floorProgress += (dt / ECON.floorTimeSec) * 2; // avanzar por el pasillo
+    if (d.floorProgress >= 0.9) {
+      c.enemies = spawnEnemies(d.floor, eraData().id);
+      c.active = true;
+      c.time = 0;
+      emit({ type: 'spawn', enemies: c.enemies });
+    }
+    return;
   }
-
-  // == LÓGICA DE COMBATE (Estilo JRPG) ==
-  let combatResolved = false;
-
-  // Héroes atacan
-  for (const pm of d.combat.party) {
-      if (pm.hp <= 0) continue;
-      pm.turnCd += dt * pm.stats.spd;
-      if (pm.turnCd >= 20) {
-          pm.turnCd = 0;
-          const arch = archetypeById(pm.hero.archetype);
-
-          if (arch.role === 'Sanadora') {
-              // Curar al que tenga menos HP
-              const target = d.combat.party.reduce((prev, curr) => (curr.hp > 0 && (curr.hp / curr.maxHp) < (prev.hp / prev.maxHp)) ? curr : prev, pm);
-              if (target.hp < target.maxHp) {
-                  const heal = Math.round(pm.stats.atk * 1.5);
-                  target.hp = Math.min(target.maxHp, target.hp + heal);
-                  log(`✨ ${arch.name} cura ${heal} HP a ${archetypeById(target.hero.archetype).name}.`);
-              } else {
-                  // Si todos están full, ataca
-                  const dmg = Math.max(1, pm.stats.atk - d.combat.enemyStats.def);
-                  d.combat.enemyHp -= dmg;
-              }
-          } else {
-              // Ataque normal o habilidad
-              let dmg = Math.max(1, pm.stats.atk - d.combat.enemyStats.def);
-              if (Math.random() < 0.2) { // 20% crit/habilidad
-                  dmg = Math.round(dmg * 1.8);
-                  if (arch.role === 'Daño físico') log(`🗡️ ¡Critico! ${arch.name} inflige ${dmg} de daño.`);
-                  else if (arch.role === 'Daño mágico') log(`🔥 ${arch.name} desata magia infligiendo ${dmg} de daño.`);
-              }
-              d.combat.enemyHp -= dmg;
-          }
-
-          if (d.combat.enemyHp <= 0) {
-              combatResolved = true;
-              break;
-          }
-      }
+  const result = stepCombat(c, dt, emit);
+  if (result === 'win') clearFloor();
+  else if (result === 'lose') {
+    log(`🛑 Piso ${d.floor}: El equipo ha sido derrotado. Fin de la expedición.`);
+    endRun('defeat');
   }
+}
 
-  // Enemigo ataca si no ha muerto
-  if (!combatResolved && d.combat.active) {
-      d.combat.enemyTurnCd += dt * d.combat.enemyStats.spd;
-      if (d.combat.enemyTurnCd >= 20) {
-          d.combat.enemyTurnCd = 0;
-          // Buscar un objetivo vivo, priorizando tanques (probabilidad)
-          const alive = d.combat.party.filter(p => p.hp > 0);
-          if (alive.length > 0) {
-              // Favorecer al tanque
-              let target = alive[Math.floor(Math.random() * alive.length)];
-              const tanks = alive.filter(p => archetypeById(p.hero.archetype).role === 'Tanque');
-              if (tanks.length > 0 && Math.random() < 0.6) target = tanks[Math.floor(Math.random() * tanks.length)];
+// ---------- Salas del gremio (Reputación) ----------
+export function hallLevel(id) { return state.halls[id] ?? 0; }
+export function hallBonus(id) { return hallLevel(id) * HALLS.find(h => h.id === id).gain; }
+export function hallCost(id) { return Math.ceil(HALL.costBase * Math.pow(HALL.costGrowth, hallLevel(id))); }
+export function canUpgradeHall(id) { return hallLevel(id) < HALL.maxLevel && state.reputation >= hallCost(id); }
+export function upgradeHall(id) {
+  if (!canUpgradeHall(id)) return false;
+  state.reputation -= hallCost(id);
+  state.halls[id] = hallLevel(id) + 1;
+  return true;
+}
 
-              const dmg = Math.max(1, d.combat.enemyStats.atk - target.stats.def);
-              target.hp -= dmg;
+// ---------- Tablón de encargos ----------
+function newContract() {
+  const taken = state.contracts.map(c => c.type);
+  const pool = CONTRACT_TYPES.filter(t => !taken.includes(t.id));
+  const type = pool[Math.floor(Math.random() * pool.length)];
+  const level = Math.min(20, state.stats.contracts);
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    type: type.id,
+    goal: Math.floor(type.base + type.perLevel * level),
+    progress: 0,
+    reward: { rep: Math.round((10 + 4 * level) * globalMult()), tokens: 2 + Math.floor(level / 5) },
+  };
+}
+export function ensureContracts() {
+  while (state.contracts.length < 3) state.contracts.push(newContract());
+  return state.contracts;
+}
+export function contractText(c) { return CONTRACT_TYPES.find(t => t.id === c.type).text(c.goal); }
+function advance(type) {
+  for (const c of state.contracts) if (c.type === type && c.progress < c.goal) c.progress += 1;
+}
+export function claimContract(id) {
+  const c = state.contracts.find(x => x.id === id);
+  if (!c || c.progress < c.goal) return null;
+  state.contracts = state.contracts.filter(x => x !== c);
+  state.reputation += c.reward.rep;
+  state.tokens += c.reward.tokens;
+  state.stats.contracts += 1;
+  ensureContracts();
+  return c.reward;
+}
 
-              if (target.hp <= 0) {
-                  log(`☠️ ${archetypeById(target.hero.archetype).name} ha caído.`);
-              }
-          }
-      }
-  }
+// ---------- Logros ----------
+export function achievementProgress(a) {
+  const st = state.stats;
+  const value = { pulls: state.totalPulls, eras: state.eraHistory.length, synergies: st.synergiesUsed.length }[a.stat] ?? st[a.stat];
+  return { value: Math.min(value, a.goal), done: value >= a.goal, claimed: state.achievements.includes(a.id) };
+}
+export function claimAchievement(id) {
+  const a = ACHIEVEMENTS.find(x => x.id === id);
+  if (!a) return false;
+  const p = achievementProgress(a);
+  if (!p.done || p.claimed) return false;
+  state.achievements.push(id);
+  state.tokens += a.tokens;
+  return true;
+}
 
-  // Verificar derrota total
-  if (d.combat.party.every(p => p.hp <= 0)) {
-      d.running = false;
-      log(`🛑 Piso ${d.floor}: El equipo ha sido derrotado. Fin de la expedición.`);
-      return;
-  }
-
-  // Enemigo derrotado
-  if (combatResolved) {
-      d.combat.active = false;
-      d.floorProgress = 0;
-
-      const rw = floorRewards(d.floor);
-      state.gold += rw.gold;
-      state.reputation += rw.rep;
-      if (rw.tokens > 0) {
-        state.tokens += rw.tokens;
-        let dropMsg = '';
-        if (Math.random() < 0.4) {
-            const b = EQUIPMENT_ITEMS[Math.floor(Math.random() * EQUIPMENT_ITEMS.length)];
-            const maxTier = Math.min(EQUIPMENT_TIERS.length - 1, state.era - 1);
-            const t = EQUIPMENT_TIERS[Math.floor(Math.random() * (maxTier + 1))];
-            state.inventory.push({ id: nextEquipId++, baseId: b.id, tierId: t.id });
-            dropMsg = ` 🎁 ¡Encontraste ${b.name} ${t.name}!`;
-            // Pequeño evento para avisar a la UI
-            d.lastDrop = { name: `${b.name} ${t.name}`, baseId: b.id, time: Date.now() };
-        }
-        log(`👑 Piso ${d.floor} superado: +${rw.gold} oro, +${rw.tokens} ficha(s).${dropMsg}`);
-      }
-
-      if (d.floor > d.bestDepth) d.bestDepth = d.floor;
-      d.floor += 1;
-
-      // Curación natural entre pisos
-      d.combat.party.forEach(p => { if (p.hp > 0) p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.1)); });
-  }
+// ---------- Recompensa diaria ----------
+function dayKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+export function dailyInfo(now = new Date()) {
+  const { last, streak } = state.daily;
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  // `last` posterior a hoy = reloj atrasado: no se vuelve a cobrar
+  const available = !last || last < dayKey(now);
+  const next = available ? (last === dayKey(yesterday) ? streak % DAILY_TOKENS.length + 1 : 1) : streak;
+  return { available, day: next, tokens: DAILY_TOKENS[Math.max(1, next) - 1] };
+}
+export function claimDaily(now = new Date()) {
+  const info = dailyInfo(now);
+  if (!info.available) return null;
+  state.daily = { last: dayKey(now), streak: info.day };
+  state.tokens += info.tokens;
+  return info;
 }
 
 // ---------- Eras (prestigio) ----------
@@ -435,6 +483,7 @@ export function prestigeInfo() {
 
 export function declareNewEra() {
   if (!canPrestige()) return false;
+  if (state.dungeon.running) endRun('retreat');
   const next = nextEraData();
   state.eraHistory.push({ era: state.era, name: eraData().name, depth: state.dungeon.bestDepth, when: Date.now() });
   state.era += 1;
@@ -445,7 +494,10 @@ export function declareNewEra() {
   state.tokens = 20;
   state.dungeon = freshDungeon([`🏛️ ${next.name}: una nueva era comienza en ${next.biome.name}.`]);
   state.pityCounter = 0;
-  return true;
+  // Regalo de Era: fichas y una pieza del nuevo tier de equipo
+  const tokens = 10;
+  state.tokens += tokens;
+  return { tokens, item: grantItem(state.era - 1) };
 }
 
 // ---------- Tick principal + offline ----------
@@ -453,7 +505,8 @@ export function tick(dt) {
   const mult = globalMult();
   state.gold += ECON.goldPerSec * mult * dt;
   state.reputation += ECON.repPerSec * mult * dt;
-  tickDungeon(dt);
+  // Pasos cortos: el combate da lo mismo con la pestaña oculta (ticks de 1 s)
+  for (let left = dt; left > 1e-6; left -= 0.1) tickDungeon(Math.min(0.1, left));
   state.lastSeen = Date.now();
 }
 
@@ -475,7 +528,9 @@ let resetting = false;
 
 export function save() {
   if (resetting) return; // evita que beforeunload re-guarde tras un hardReset
-  const data = { ...state, _nextHeroId: nextHeroId, _nextEquipId: nextEquipId };
+  // El combate no se guarda: se rehace al salir de expedición
+  const { bestDepth, log } = state.dungeon;
+  const data = { ...state, dungeon: { bestDepth, log }, _nextHeroId: nextHeroId, _nextEquipId: nextEquipId };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
 }
 
@@ -503,6 +558,9 @@ export function load() {
     const saved = state.dungeon ?? {};
     state.dungeon = freshDungeon(Array.isArray(saved.log) ? saved.log : []);
     state.dungeon.bestDepth = saved.bestDepth ?? 0;
+    // Sistemas posteriores al guardado: valores por defecto
+    state.stats = { ...freshStats(), ...state.stats };
+    state.stats.maxDepth = Math.max(state.stats.maxDepth, state.dungeon.bestDepth, ...state.eraHistory.map(e => e.depth));
     return true;
   } catch {
     return false;
