@@ -13,7 +13,7 @@ node server.js
 ```
 
 Sin dependencias: HTML + ES modules + Canvas. Guardado automático en
-`localStorage` cada 5 s, con progreso offline (60% eficiencia, máx. 8 h).
+`localStorage` cada 5 s, con progreso offline (75% eficiencia, máx. 12 h).
 
 ## v3 — Taberna-lobby y arte profesional (2026-07-09)
 
@@ -33,39 +33,56 @@ Sin dependencias: HTML + ES modules + Canvas. Guardado automático en
 
 ## Qué incluye
 
-- **Recursos idle**: Oro, Reputación, Fichas de Reclutamiento (nombres placeholder).
-- **5 arquetipos** (Guerrero, Maga, Pícaro, Clériga, Montaraz) en pixel art
-  **programático**: una rejilla base por arquetipo + recolor por rareza + aura
-  animada (el sistema de control de coste de arte del brief). Ver `js/sprites.js`.
-- **6 rarezas** (Común → Mítico), duplicados → estrellas (+15% stats).
-- **Gacha con scratch-reveal**: componente reutilizable (`js/scratch.js`),
-  rascado táctil/ratón, revelado al 45%, partículas según rareza, pity de
-  Épico+ cada 40 pulls.
-- **Mazmorra auto-battle v0**: comparación de poder, crecimiento enemigo
-  ×1.16/piso (el muro), jefes cada 5 pisos que sueltan fichas.
-- **Equipo de 3 con sinergias** de composición (5 combos con bonus distintos).
-- **4 Eras de prestigio** con multiplicador permanente, bioma nuevo y tier de
-  rareza desbloqueado; los héroes se conservan; crónica narrativa del gremio.
+- **Recursos idle**: Oro (niveles), Reputación (salas del gremio), Fichas (contratos).
+- **5 arquetipos** con fila y habilidad propias, **6 rarezas**, duplicados → estrellas
+  (+20% stats), pity de Épico+ cada 30 contratos.
+- **Combate por turnos automático** (`js/combat.js`): 2-3 monstruos o un jefe por piso,
+  filas delantera y trasera, críticos, guardia, área y curación. Las sinergias, el
+  multiplicador de Era y las salas cuentan en la pelea. Jefe cada 5 pisos.
+- **5 sinergias** de equipo, **equipo** (arma y armadura, 4 tiers) que suelta el jefe.
+- **4 Eras de prestigio** con multiplicador permanente, bioma, rareza y tier de equipo
+  nuevos, y un regalo con rasca al fundarla.
+- **Tablón de encargos** (3 activos), **logros**, **recompensa diaria** con rasca y racha
+  de 7 días, y **salas del gremio** permanentes.
 
-## Qué NO valida esta beta (decisiones pendientes del brief)
+## Eventos de combate para la escena
 
-- Números de economía: **todos PLACEHOLDER** (`js/data.js`, constante `ECON`).
-  Pendiente la pasada de hoja de cálculo (drop rates, pity, curva de prestigio).
-- Profundidad del combate (v0 = comparación de stats; posicionamiento/skills
-  es OPEN QUESTION).
+`G.onCombat(fn)` devuelve la función para dejar de escuchar. Los eventos se emiten
+dentro de `tick()`; `from`, `to` e `id` son el id del héroe o el `uid` del enemigo.
+
+| Evento | Campos |
+|---|---|
+| `floor` | `floor, boss` |
+| `spawn` | `enemies` |
+| `skill` | `side, from, id, name` (justo antes de sus golpes o curas) |
+| `attack` | `side, from, to, dmg, crit, skill` (`dmg` es la vida que quita de verdad) |
+| `heal` | `from, to, amount` |
+| `ko` | `side, id` |
+| `clear` | `floor, rewards, drop` |
+| `end` | `reason` (`defeat` o `retreat`) |
+
+## Pruebas y equilibrio
+
+- `npm test`: guardados, combate, eventos y recompensas.
+- `npm run balance -- 5 30 enemyGrowth=1.06`: simula 5 partidas de 30 h y dice cuánto
+  tarda en abrirse cada Era. Los pares `clave=valor` prueban cambios de `ECON`.
+
+## Pendiente
+
 - Monetización (ads/IAP): fuera de la beta por diseño.
-- El port a Unity (motor confirmado para producción) y el arte final.
+- El port a Unity (motor confirmado para producción).
 
 ## Estructura
 
 | Archivo | Qué contiene |
 |---|---|
-| `js/data.js` | Constantes: rarezas, arquetipos, sinergias, Eras, economía |
-| `js/sprites.js` | Pixel art programático + recolor por rareza + auras |
-| `js/game.js` | Estado, tick, gacha+pity, combate, prestigio, guardado |
+| `js/data.js` | Constantes: rarezas, arquetipos, habilidades, sinergias, Eras, economía |
+| `js/game.js` | Estado, tick, gacha+pity, mazmorra, progreso, prestigio, guardado |
+| `js/combat.js` | Reglas de la pelea |
+| `js/panels.js` | Encargos, salas, logros y premios con rasca |
 | `js/scratch.js` | Componente scratch-reveal reutilizable |
-| `js/ui.js` | 5 pestañas: Gremio, Héroes, Mazmorra, Reclutar, Era |
-| `js/main.js` | Bootstrap, bucle rAF, progreso offline |
+| `js/ui.js` | Pantallas de sección |
+| `js/main.js` | Bootstrap, bucle de simulación, progreso offline |
 
 Consola de depuración: `window.GB` expone el módulo de juego
 (`GB.state`, `GB.doPull()`, etc.).

@@ -2,7 +2,7 @@
 // Guildbound — UI v3: taberna-lobby + pantallas de sección
 // con sprites profesionales del pack (ver assets/CREDITS.md).
 // ============================================================
-import { RARITIES, ARCHETYPES, SYNERGIES, ERAS, ECON } from './data.js';
+import { RARITIES, ARCHETYPES, SYNERGIES, ERAS, ECON, SKILLS, RARITY_CAP_BY_ERA } from './data.js';
 import * as G from './game.js';
 import * as A from './assets.js';
 import * as audio from './audio.js';
@@ -11,6 +11,7 @@ import { buildTavern } from './tavern.js';
 import { attachHeroCanvas, startTicker, facePortrait } from './heroVisual.js';
 import { openGachapon } from './gachapon.js';
 import { attachDungeonScene } from './dungeonScene.js';
+import { contractsPanel, refreshContracts, hallsPanel, achievementsPanel, dailyPanel, openEraGift } from './panels.js';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -76,7 +77,7 @@ function rerenderSection() {
   ({ heroes: renderHeroes, dungeon: renderDungeon, recruit: renderRecruit, era: renderEra, guild: renderGuild, inventory: renderInventory })[name]?.(body);
 }
 
-function toast(msg) {
+export function toast(msg) {
   const t = document.createElement('div');
   t.className = 'toast';
   t.textContent = msg;
@@ -133,6 +134,9 @@ function renderGuild(p) {
       Beta · guardado automático · <a href="#" id="hard-reset">reiniciar todo</a> ·
       arte CC0 «Ninja Adventure» de pixel-boy
     </div>`;
+  p.prepend(dailyPanel(rerenderSection));
+  p.insertBefore(hallsPanel(rerenderSection), p.lastElementChild);
+  p.insertBefore(achievementsPanel(rerenderSection), p.lastElementChild);
   $('#hard-reset').addEventListener('click', e => {
     e.preventDefault();
     if (confirm('¿Borrar TODO el progreso?')) G.hardReset();
@@ -223,6 +227,7 @@ function renderHeroDetail() {
           <span>❤️ ${G.fmt(s.hp)}</span><span>⚔️ ${G.fmt(s.atk)}</span><span>🛡️ ${G.fmt(s.def)}</span><span>💨 ${G.fmt(s.spd)}</span>
         </div>
         <p>Poder: <b>⚡ ${G.fmt(G.heroPower(h))}</b></p>
+        <p class="small">✨ <b>${SKILLS[h.archetype].name}</b> (cada ${SKILLS[h.archetype].every} acciones): ${SKILLS[h.archetype].desc}</p>
 
         <div class="equip-slots">
           ${renderEquipSlot(h, 'arma', '🗡️ Arma')}
@@ -385,6 +390,7 @@ function renderDungeon(p) {
     else if (!G.startRun()) toast('Necesitas al menos 1 héroe en el equipo.');
     rerenderSection();
   });
+  p.insertBefore(contractsPanel(rerenderSection), p.lastElementChild);
   attachDungeonScene($('#scene-holder'), G);
   refreshDungeonLive();
 }
@@ -392,10 +398,9 @@ function renderDungeon(p) {
 function refreshDungeonLive() {
   const d = G.state.dungeon;
   const st = $('#dg-status'); if (!st) return;
-  const ep = d.floor > 0 ? G.enemyPowerAt(d.floor) : G.enemyPowerAt(1);
 
   if (d.running && d.combat.active) {
-      st.innerHTML = `<p>⚔️ Combatiendo: <b>${d.combat.enemyName}</b> (HP: ${d.combat.enemyHp}/${d.combat.enemyMaxHp})</p>`;
+      st.innerHTML = `<p>⚔️ Piso <b>${d.floor}</b> · ${d.combat.enemies.map(e => e.hp > 0 ? `<b>${e.name}</b> ${G.fmt(e.hp)}/${G.fmt(e.maxHp)}` : `<s class="muted">${e.name}</s>`).join(' · ')}</p>`;
   } else {
       st.innerHTML = d.running
         ? `<p>🏃 Explorando Piso <b>${d.floor}</b>...</p>`
@@ -413,7 +418,7 @@ function refreshDungeonLive() {
               return `
               <div style="flex:1; border: 2px solid var(--border2); border-radius: 6px; padding: 6px; background: rgba(0,0,0,0.5); text-align:center;">
                   <div style="font-size:0.8rem; font-weight:bold; color:var(--gold); white-space:nowrap; overflow:hidden;">${arch.name}</div>
-                  <div style="font-size:0.9rem; color:${color};">${Math.ceil(p.hp)}/${p.maxHp}</div>
+                  <div style="font-size:0.9rem; color:${color};">${G.fmt(p.hp)}/${G.fmt(p.maxHp)}</div>
                   <div style="height:4px; background:#111; margin-top:4px; border-radius:2px;"><div style="height:100%; width:${pct}%; background:${color};"></div></div>
               </div>`;
           }).join('');
@@ -422,6 +427,7 @@ function refreshDungeonLive() {
       }
   }
 
+  refreshContracts();
   const bar = $('#dg-progress');
   if (bar) bar.style.width = `${Math.round((d.running ? d.floorProgress : 0) * 100)}%`;
   const best = $('#dg-best'); if (best) best.textContent = d.bestDepth;
@@ -544,7 +550,9 @@ function renderInventory(p) {
 
 // ---------- Reclutamiento ----------
 function renderRecruit(p) {
-  const cap = G.state.era <= 1 ? 'Épico' : G.state.era === 2 ? 'Legendario' : 'Mítico';
+  const pool = RARITIES.slice(0, RARITY_CAP_BY_ERA[G.state.era - 1] + 1);
+  const total = pool.reduce((sum, r) => sum + r.weight, 0);
+  const cap = pool.at(-1).name;
   p.innerHTML = `
     <div class="card recruit-card">
       <h2>✨ Contratos del Gremio</h2>
@@ -556,11 +564,11 @@ function renderRecruit(p) {
         <button class="btn btn-primary btn-big" id="btn-pull" ${G.canPull() ? '' : 'disabled'}>Firmar Contrato 🎟️${G.pullCost()}</button>
       </div>
       <div class="rates small muted">
-        ${RARITIES.slice(0, G.state.era <= 1 ? 4 : G.state.era === 2 ? 5 : 6).map(r => `<span style="color:${r.color}">${r.name} ${r.weight}%</span>`).join(' · ')}
+        ${pool.map(r => `<span style="color:${r.color}">${r.name} ${(r.weight / total * 100).toFixed(1)}%</span>`).join(' · ')}
       </div>
     </div>
     <div class="card small muted">
-      🎟️ Los sellos de reclutamiento caen de los <b>jefes</b> (cada ${ECON.bossEvery} pisos). Duplicado → +1★ (máx ${ECON.maxStars}).
+      🎟️ Las fichas de reclutamiento caen de los <b>jefes</b> (cada ${ECON.bossEvery} pisos) y se ganan con encargos, logros y la recompensa diaria. Duplicado → +1★ (máx ${ECON.maxStars}).
     </div>`;
   $('#btn-pull')?.addEventListener('click', () => {
     const reward = G.doPull();
@@ -583,11 +591,11 @@ function renderEra(p) {
         <ul>
           <li>Multiplicador permanente: <b>×${info.newMult}</b></li>
           <li>Nuevo bioma: <b>${info.next.biome.name}</b></li>
-          <li>Desbloquea rareza: <b>${RARITIES[Math.min(3 + info.next.id - 1, 5)].name}</b></li>
+          ${RARITY_CAP_BY_ERA[info.next.id - 1] > RARITY_CAP_BY_ERA[info.next.id - 2] ? `<li>Desbloquea rareza: <b>${RARITIES[RARITY_CAP_BY_ERA[info.next.id - 1]].name}</b></li>` : ''}
         </ul>
         <p>Requisito: piso <b>${info.needDepth}</b> — llevas <b>${info.haveDepth}</b>.</p>
         <div class="era-req-bar"><div style="width:${Math.min(100, Math.round(info.haveDepth / info.needDepth * 100))}%"></div></div>
-        <p class="muted small">Se reinician: oro, reputación, fichas, profundidad. Se conservan: héroes, niveles, estrellas.</p>
+        <p class="muted small">Se reinician: oro, reputación, fichas, profundidad. Se conservan: héroes, niveles, estrellas, equipo, salas y logros. Recibes un regalo con equipo de la nueva Era.</p>
         <div class="btn-row">
           <button class="btn btn-era" id="btn-prestige" ${G.canPrestige() ? '' : 'disabled'}>🏛️ Fundar ${info.next.name}</button>
         </div>`
@@ -603,10 +611,13 @@ function renderEra(p) {
     if (!G.canPrestige()) return;
     const next = G.prestigeInfo().next;
     if (confirm(`¿Fundar «${next.name}»? Se reinicia la corrida a cambio de ×${next.newMult} permanente.`)) {
-      G.declareNewEra();
+      const gift = G.declareNewEra();
+      if (!gift) return;
+      G.save();
       audio.sfx('reveal');
       toast(`🏛️ ¡Nueva era: ${next.name}!`);
       goTo('tavern');
+      openEraGift(gift, next);
     }
   });
 }

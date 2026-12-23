@@ -39,7 +39,7 @@ export const ARCHETYPES = [
   {
     id: 'cleric', name: 'Clériga', role: 'Sanadora',
     desc: 'Retaguardia. Mantiene al equipo en pie en corridas largas.',
-    baseStats: { hp: 150, atk: 12, def: 14, spd: 9 },
+    baseStats: { hp: 150, atk: 17, def: 14, spd: 9 },
     position: 'back',
   },
   {
@@ -63,7 +63,7 @@ export const SYNERGIES = [
     id: 'cuchillas-gemelas', name: 'Cuchillas en la Niebla',
     combo: ['rogue', 'rogue', 'ranger'],
     desc: 'Dos Pícaros + Montaraz: velocidad y críticos brutales.',
-    bonus: { atkMult: 1.35, spdMult: 1.20 },
+    bonus: { atkMult: 1.35, spdMult: 1.20, critChance: 0.15 },
   },
   {
     id: 'tormenta-arcana', name: 'Tormenta Arcana',
@@ -81,7 +81,7 @@ export const SYNERGIES = [
     id: 'vanguardia', name: 'Vanguardia de Hierro',
     combo: ['warrior', 'warrior', 'cleric'],
     desc: 'Dos Guerreros + Clériga: avance lento pero imparable.',
-    bonus: { hpMult: 1.40, defMult: 1.25 },
+    bonus: { hpMult: 1.45, defMult: 1.45, atkMult: 1.10 },
   },
 ];
 
@@ -116,8 +116,8 @@ export const ERAS = [
 // --- Economía ---
 export const ECON = {
   // Generación pasiva base por segundo
-  goldPerSec: 2.0,           // Aumentado para un inicio más fluido
-  repPerSec: 0.1,            // Aumentado
+  goldPerSec: 1.0,
+  repPerSec: 0.05,
   // Tokens de reclutamiento: se ganan por profundidad de mazmorra y logros
   tokensPerBossFloor: 2,     // 2 tokens por jefe (ayuda al gacha inicial)
   pullCostTokens: 10,
@@ -125,14 +125,18 @@ export const ECON = {
   // Mazmorra
   floorTimeSec: 5,           // duración base de un piso (ligeramente más rápido)
   bossEvery: 5,
-  enemyPowerBase: 50,        // Inicio algo más fácil
-  enemyPowerGrowth: 1.12,    // Crecimiento exponencial más suave (retrasar el muro brutal)
-  goldPerFloorBase: 12,      // Más oro en mazmorra
-  goldPerFloorGrowth: 1.15,  // El oro crece un poco mejor que antes
+  enemyGrowth: 1.058,        // HP, ataque y defensa enemigos por piso (el muro). Ajustado con tools/balance.mjs
+  // Un grupo normal reparte este presupuesto entre sus miembros
+  enemyBase: { hp: 190, atk: 21, def: 11, spd: 9 },
+  bossMult: { hp: 1.7, atk: 1.25, def: 1.2 },
+  floorHeal: 0.10,           // curación natural entre pisos
+  enrageAfterSec: 30,        // a partir de aquí el enemigo pega cada vez más (evita empates eternos)
+  goldPerFloorBase: 3,
+  goldPerFloorGrowth: 1.07,
   repPerFloor: 1.0,          // Más reputación en mazmorra
   // Héroes
-  levelCostBase: 30,         // Coste base ligeramente mayor pero con mejor economía global
-  levelCostGrowth: 1.18,     // Crecimiento del coste un poco más suave
+  levelCostBase: 80,
+  levelCostGrowth: 1.15,
   levelStatGain: 0.08,       // +8% stats por nivel (hace que subir de nivel impacte más)
   starStatGain: 0.20,        // +20% stats por estrella (hace que los duplicados sean más gratificantes)
   maxStars: 5,
@@ -158,5 +162,59 @@ export const EQUIPMENT_ITEMS = [
   { id: 'robe', type: 'armadura', name: 'Túnica de', stats: { hp: 20, def: 5, spd: 4 } },
   { id: 'leather', type: 'armadura', name: 'Cuero de', stats: { hp: 35, def: 8, spd: 8 } }
 ];
+
+// --- Combate: habilidades por arquetipo ---
+// Cada héroe usa su habilidad cada `every` acciones.
+export const SKILLS = {
+  warrior: { id: 'shield-wall', name: 'Muro de Escudos', every: 3, desc: 'Durante 5 s recibe él los golpes y con la mitad de daño.' },
+  mage:    { id: 'firestorm',   name: 'Tormenta de Fuego', every: 3, desc: 'Golpea a todos los enemigos a la vez.' },
+  rogue:   { id: 'deathblow',   name: 'Golpe Letal', every: 4, desc: 'Crítico asegurado al enemigo más débil.' },
+  cleric:  { id: 'prayer',      name: 'Plegaria', every: 3, desc: 'Cura a todo el equipo.' },
+  ranger:  { id: 'piercing',    name: 'Tiro Perforante', every: 3, desc: 'Ignora la defensa y alcanza cualquier fila.' },
+};
+export const BOSS_SKILL = { id: 'slam', name: 'Golpe Sísmico', every: 4 };
+
+// Monstruos por Era: `mon` es el número de sprite del pack
+export const ERA_MONSTERS = {
+  1: { pool: [1, 2, 3, 4], names: ['Morador', 'Acechador', 'Reptante', 'Carroñero'], boss: 21, bossName: 'Guardián de las Catacumbas' },
+  2: { pool: [5, 6, 7, 8], names: ['Brote Salvaje', 'Bestia del Musgo', 'Espora', 'Cazador Hundido'], boss: 20, bossName: 'Guardián del Bosque Hundido' },
+  3: { pool: [9, 10, 11, 12], names: ['Errante de Arena', 'Escarabajo', 'Espejismo', 'Tallador'], boss: 19, bossName: 'Guardián del Desierto' },
+  4: { pool: [13, 14, 15, 16, 17, 18], names: ['Eco Estelar', 'Vacío', 'Cometa Roto', 'Penumbra', 'Órbita', 'Susurro'], boss: 22, bossName: 'Guardián del Abismo' },
+};
+
+// --- Salas del gremio: lo que se compra con Reputación. Se conservan entre Eras ---
+export const HALLS = [
+  { id: 'training', name: 'Campo de Entrenamiento', icon: '🎯', desc: '+4% vida y ataque en combate', gain: 0.04 },
+  { id: 'treasury', name: 'Tesorería', icon: '🪙', desc: '+10% oro de expedición', gain: 0.10 },
+  { id: 'infirmary', name: 'Enfermería', icon: '⛑️', desc: '+2% de curación entre pisos', gain: 0.02 },
+];
+export const HALL = { costBase: 25, costGrowth: 1.7, maxLevel: 10 };
+
+// --- Tablón de encargos: siempre hay 3 activos ---
+export const CONTRACT_TYPES = [
+  { id: 'kills',   text: n => `Derrota a ${n} enemigos`, base: 15, perLevel: 5 },
+  { id: 'floors',  text: n => `Supera ${n} pisos`, base: 6, perLevel: 2 },
+  { id: 'bosses',  text: n => `Vence a ${n} jefe(s)`, base: 1, perLevel: 0.34 },
+  { id: 'synergy', text: n => `Supera ${n} pisos con una sinergia activa`, base: 5, perLevel: 1.5 },
+  { id: 'crits',   text: n => `Asesta ${n} golpes críticos`, base: 10, perLevel: 4 },
+];
+
+// --- Logros: pagan fichas una sola vez. `stat` es un contador de state.stats ---
+export const ACHIEVEMENTS = [
+  { id: 'depth10',  name: 'Primeros pasos',       desc: 'Llega al piso 10', stat: 'maxDepth', goal: 10, tokens: 5 },
+  { id: 'depth25',  name: 'Exploradores',         desc: 'Llega al piso 25', stat: 'maxDepth', goal: 25, tokens: 10 },
+  { id: 'depth60',  name: 'Leyenda de taberna',   desc: 'Llega al piso 60', stat: 'maxDepth', goal: 60, tokens: 20 },
+  { id: 'depth110', name: 'Donde acaba el mapa',  desc: 'Llega al piso 110', stat: 'maxDepth', goal: 110, tokens: 40 },
+  { id: 'kills100', name: 'Limpieza a fondo',     desc: 'Derrota a 100 enemigos', stat: 'kills', goal: 100, tokens: 5 },
+  { id: 'kills2k',  name: 'Azote de monstruos',   desc: 'Derrota a 2000 enemigos', stat: 'kills', goal: 2000, tokens: 20 },
+  { id: 'boss10',   name: 'Cazajefes',            desc: 'Vence a 10 jefes', stat: 'bosses', goal: 10, tokens: 10 },
+  { id: 'pulls10',  name: 'Buena mano',           desc: 'Firma 10 contratos', stat: 'pulls', goal: 10, tokens: 5 },
+  { id: 'syn5',     name: 'Táctico del gremio',   desc: 'Supera un piso con las 5 sinergias', stat: 'synergies', goal: 5, tokens: 20 },
+  { id: 'contr10',  name: 'Gente de palabra',     desc: 'Completa 10 encargos', stat: 'contracts', goal: 10, tokens: 10 },
+  { id: 'era2',     name: 'Nueva página',         desc: 'Funda una nueva Era', stat: 'eras', goal: 1, tokens: 10 },
+];
+
+// --- Recompensa diaria (rasca): racha de 7 días, vuelve a empezar si se rompe ---
+export const DAILY_TOKENS = [3, 3, 5, 5, 8, 8, 15];
 
 export const STORAGE_KEY = 'guildbound-beta-save-v1';
