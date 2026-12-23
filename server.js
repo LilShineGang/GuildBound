@@ -1,9 +1,9 @@
 // Servidor estático mínimo para desarrollo (sin dependencias)
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const ROOT = __dirname;
+const ROOT = import.meta.dirname;
 const PORT = 8123;
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',

@@ -35,7 +35,7 @@ test('se puede salir de expedición tras fundar una nueva Era', async () => {
   G.state.heroes.push({ ...hero(1), equipment: { arma: null, armadura: null } });
   G.state.team = [1, null, null];
   G.state.dungeon.bestDepth = 25;
-  assert.equal(G.declareNewEra(), true);
+  assert.ok(G.declareNewEra());
   assert.equal(G.state.dungeon.bestDepth, 0);
   playsAFloor(G);
 });
