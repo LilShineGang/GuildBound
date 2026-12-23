@@ -6,6 +6,7 @@ import * as G from './game.js';
 import * as audio from './audio.js';
 import { HALLS, HALL, ACHIEVEMENTS, DAILY_TOKENS } from './data.js';
 import { openScratchReveal } from './scratch.js';
+import { ico } from './hd2d/icons.js';
 
 function card(html, cls = '') {
   const el = document.createElement('div');
@@ -31,7 +32,7 @@ function onClick(el, selector, action, onChange) {
 export function contractsPanel(onChange) {
   const el = card(`<h3>📌 Tablón de encargos</h3>${G.ensureContracts().map(c => row(
     G.contractText(c),
-    `<span data-progress="${c.id}"></span> · 🏅 ${G.fmt(c.reward.rep)} · 🎟️ ${c.reward.tokens}`,
+    `<span data-progress="${c.id}"></span> · ${ico('rep', 18)} ${G.fmt(c.reward.rep)} · ${ico('token', 18)} ${c.reward.tokens}`,
     `<button class="btn btn-claim" data-id="${c.id}">Cobrar</button>`)).join('')}`, 'contracts-card');
   onClick(el, '.btn-claim', G.claimContract, onChange);
   paintContracts(el);
@@ -58,7 +59,7 @@ export function hallsPanel(onChange) {
     const lvl = G.hallLevel(h.id);
     const maxed = lvl >= HALL.maxLevel;
     return row(`${h.icon} ${h.name} · Nv ${lvl}/${HALL.maxLevel}`, `${h.desc} por nivel`,
-      `<button class="btn btn-hall" data-id="${h.id}" ${G.canUpgradeHall(h.id) ? '' : 'disabled'}>${maxed ? 'Máximo' : `Mejorar 🏅${G.fmt(G.hallCost(h.id))}`}</button>`);
+      `<button class="btn btn-hall" data-id="${h.id}" ${G.canUpgradeHall(h.id) ? '' : 'disabled'}>${maxed ? 'Máximo' : `Mejorar ${ico('rep', 18)} ${G.fmt(G.hallCost(h.id))}`}</button>`);
   }).join('')}`);
   onClick(el, '.btn-hall', G.upgradeHall, onChange);
   return el;
@@ -69,7 +70,7 @@ export function achievementsPanel(onChange) {
   const list = ACHIEVEMENTS.map(a => ({ a, p: G.achievementProgress(a) }))
     .sort((x, y) => (x.p.claimed - y.p.claimed) || (y.p.done - x.p.done));
   const el = card(`<h3>🏆 Logros · ${G.state.achievements.length}/${ACHIEVEMENTS.length}</h3>${list.map(({ a, p }) => row(
-    `${p.claimed ? '✅ ' : ''}${a.name}`, `${a.desc} (${p.value}/${a.goal}) · 🎟️ ${a.tokens}`,
+    `${p.claimed ? '✅ ' : ''}${a.name}`, `${a.desc} (${p.value}/${a.goal}) · ${ico('token', 18)} ${a.tokens}`,
     p.claimed ? '' : `<button class="btn btn-ach" data-id="${a.id}" ${p.done ? '' : 'disabled'}>Cobrar</button>`)).join('')}`);
   onClick(el, '.btn-ach', G.claimAchievement, onChange);
   return el;

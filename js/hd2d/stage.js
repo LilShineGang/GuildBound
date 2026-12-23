@@ -86,8 +86,10 @@ void main(){
 
 let shared = null;
 
+let noGL = false; // si falla una vez no se reintenta en cada visita
 export function webglAvailable() {
-  try { getStage(); return true; } catch (e) { console.warn('HD-2D no disponible:', e); return false; }
+  if (noGL) return false;
+  try { getStage(); return true; } catch (e) { noGL = true; console.warn('HD-2D no disponible:', e); return false; }
 }
 
 export function getStage() { return shared ??= createStage(); }
@@ -232,7 +234,7 @@ function createStage() {
     if (!canvas.isConnected) { stage.unmount(stage.view); looping = false; return; }
     requestAnimationFrame(loop);
     const raw = (now - last) / 1000; last = now;
-    const dt = Math.min(0.05, Math.max(0, raw)); time += dt;
+    const dt = Math.min(0.12, Math.max(0, raw)); time += dt;
     if (!resize()) return;
     stage.view.update(dt, time);
     render(time);

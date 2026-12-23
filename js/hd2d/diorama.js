@@ -14,7 +14,7 @@ export function createDiorama(biome) {
   scene.background = new THREE.Color(biome.fog[0]);
   scene.fog = new THREE.FogExp2(...biome.fog);
   const camera = new THREE.PerspectiveCamera(27, 16 / 9, 1, 60);
-  const cam = { base: new THREE.Vector3(0, 4.1, 14.2), look: new THREE.Vector3(0, 1.75, 0), shake: 0, zoom: 1, panX: 0, k: 1 };
+  const cam = { base: new THREE.Vector3(0, 3.7, 13), look: new THREE.Vector3(0, 1.75, 0), shake: 0, zoom: 1, panX: 0, k: 1 };
 
   scene.add(new THREE.HemisphereLight(...biome.hemi));
   const key = new THREE.DirectionalLight(biome.key.color, biome.key.intensity);
@@ -61,10 +61,10 @@ export function createDiorama(biome) {
       const s = cam.shake * cam.shake * 0.22;
       camera.position.set(cam.base.x + cam.panX + Math.sin(t * 0.31) * 0.12 + (Math.random() - 0.5) * s,
         cam.base.y + Math.sin(t * 0.43) * 0.05 + (Math.random() - 0.5) * s, cam.base.z * cam.k * cam.zoom);
-      camera.lookAt(cam.look.x + cam.panX * 0.8, cam.look.y, cam.look.z);
+      camera.lookAt(cam.look.x + cam.panX * 0.8, cam.look.y + (cam.k - 1) * 1.3, cam.look.z); // en vertical mira algo más arriba para no enseñar el borde del suelo
       d.look.focus = Math.hypot(camera.position.z, camera.position.y - 1) * 0.985;
     },
-    resize(aspect) { cam.k = aspect < 1.55 ? Math.min(2.1, 1.55 / aspect) : 1; }, // en móvil se aleja para que quepa el combate
+    resize(aspect) { cam.k = aspect < 1.74 ? Math.min(2.1, 1.74 / aspect) : 1; }, // en móvil se aleja para que quepa el combate
     dispose() { disposeScene(scene); },
   };
   return d;

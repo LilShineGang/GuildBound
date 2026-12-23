@@ -12,24 +12,22 @@ node server.js
 # → http://localhost:8123
 ```
 
-Sin dependencias: HTML + ES modules + Canvas. Guardado automático en
-`localStorage` cada 5 s, con progreso offline (75% eficiencia, máx. 12 h).
+Sin instalación: HTML, ES modules y WebGL, con three.js incluido en `js/vendor/`.
+Guardado automático en `localStorage` cada 5 s, con progreso offline (75% eficiencia, máx. 12 h).
 
-## v3 — Taberna-lobby y arte profesional (2026-07-09)
+## v4: HD-2D
 
-- **Menú = lobby de taberna** interactivo (`js/tavern.js`): chimenea animada,
-  barra con tabernera, tablón, estandarte de Era, NPCs paseando con diálogo,
-  partículas y viñeta. Los botones-hotspot llevan a cada sección.
-- **Pantalla de carga** con progreso y consejos + **transiciones** entre
-  pantallas (`js/screens.js`).
-- **Arte del pack CC0 «Ninja Adventure»** (pixel-boy) en `assets/`:
-  personajes anime-chibi animados, monstruos por Era, retratos faceset,
-  FX de impacto, música y SFX. Créditos: `assets/CREDITS.md`.
-- **Audio** (`js/audio.js`): música por pantalla con crossfade + SFX; mute
-  persistido; desbloqueo en el primer gesto (política de autoplay).
-- **Gachapón**: minijuego de máquina de cápsulas (girar → caída → 3 golpes →
-  estallido) en lugar del scratch original.
-- Tipografía Cinzel local (`assets/fonts/`).
+- **Escenas en 3D con personajes de píxel** (`js/hd2d/`): luz y sombras reales, desenfoque
+  de profundidad, resplandor y niebla. Todo el arte se pinta por código y es original.
+- **Un bioma por Era**: Catacumbas Olvidadas, Bosque Hundido, Desierto de Cristal y
+  Abismo Estelar, con 18 monstruos y 4 jefes propios.
+- **La escena sigue la pelea real**: vida, daño, críticos, curas y habilidades salen de
+  `G.onCombat`. Un enemigo solo desaparece cuando su vida llega a 0.
+- **Taberna-lobby en 3D**: cada objeto (tablón, barra, mesa, estandarte...) lleva a su
+  sección. Sin WebGL se muestra una lista de botones y la pelea se sigue en el registro.
+- **Calidad automática**: `alta`, `media` o `baja`, según los FPS. Se guarda en
+  `localStorage` como `guildbound-gfx`.
+- Música y efectos de sonido del pack CC0 «Ninja Adventure». Créditos: `assets/CREDITS.md`.
 
 ## Qué incluye
 
@@ -79,6 +77,13 @@ dentro de `tick()`; `from`, `to` e `id` son el id del héroe o el `uid` del enem
 | `js/data.js` | Constantes: rarezas, arquetipos, habilidades, sinergias, Eras, economía |
 | `js/game.js` | Estado, tick, gacha+pity, mazmorra, progreso, prestigio, guardado |
 | `js/combat.js` | Reglas de la pelea |
+| `js/dungeonScene.js` | Escena de la mazmorra: traduce los eventos de combate a animación |
+| `js/tavern.js` | Taberna-lobby: personajes, diálogos y accesos a las secciones |
+| `js/heroVisual.js` | Héroes animados y retratos en los menús |
+| `js/hd2d/stage.js` | Renderizador compartido, posprocesado y calidad |
+| `js/hd2d/kit.js`, `textures.js`, `diorama.js` | Actores, partículas, texturas, cámara y luces |
+| `js/hd2d/biomes.js`, `biomesWild.js`, `tavernSet.js` | Decorados |
+| `js/hd2d/people.js`, `monsters.js`, `fx.js`, `icons.js`, `forge.js` | Sprites pintados por código |
 | `js/panels.js` | Encargos, salas, logros y premios con rasca |
 | `js/scratch.js` | Componente scratch-reveal reutilizable |
 | `js/ui.js` | Pantallas de sección |

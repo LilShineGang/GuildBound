@@ -1,6 +1,6 @@
 // ============================================================
 // Guildbound — UI v3: taberna-lobby + pantallas de sección
-// con sprites profesionales del pack (ver assets/CREDITS.md).
+// con ventanas de estilo JRPG y sprites originales (js/hd2d).
 // ============================================================
 import { RARITIES, ARCHETYPES, SYNERGIES, ERAS, ECON, SKILLS, RARITY_CAP_BY_ERA } from './data.js';
 import * as G from './game.js';
@@ -11,6 +11,8 @@ import { buildTavern } from './tavern.js';
 import { attachHeroCanvas, startTicker, facePortrait } from './heroVisual.js';
 import { openGachapon } from './gachapon.js';
 import { attachDungeonScene } from './dungeonScene.js';
+import { getStage } from './hd2d/stage.js';
+import { ico } from './hd2d/icons.js';
 import { contractsPanel, refreshContracts, hallsPanel, achievementsPanel, dailyPanel, openEraGift } from './panels.js';
 
 const $ = sel => document.querySelector(sel);
@@ -25,9 +27,9 @@ export function buildUI() {
     <header id="topbar">
       <div id="era-badge"></div>
       <div id="resources">
-        <span class="res" title="Oro">🪙 <b id="res-gold">0</b></span>
-        <span class="res" title="Reputación">🏅 <b id="res-rep">0</b></span>
-        <span class="res" title="Fichas">🎟️ <b id="res-tokens">0</b></span>
+        <span class="res" title="Oro">${ico('gold', 24, 'Oro')} <b id="res-gold">0</b></span>
+        <span class="res" title="Reputación">${ico('rep', 24, 'Reputación')} <b id="res-rep">0</b></span>
+        <span class="res" title="Fichas">${ico('token', 24, 'Fichas')} <b id="res-tokens">0</b></span>
         <button id="mute-btn" title="Sonido">${audio.isMuted() ? '🔇' : '🔊'}</button>
       </div>
     </header>
@@ -114,7 +116,7 @@ function renderGuild(p) {
     <div class="grid-2">
       <div class="card">
         <h3>Producción pasiva</h3>
-        <p>🪙 ${(ECON.goldPerSec * G.globalMult()).toFixed(1)}/s &nbsp; 🏅 ${(ECON.repPerSec * G.globalMult()).toFixed(2)}/s</p>
+        <p>${ico('gold', 20)} ${(ECON.goldPerSec * G.globalMult()).toFixed(1)}/s &nbsp; ${ico('rep', 20)} ${(ECON.repPerSec * G.globalMult()).toFixed(2)}/s</p>
         <p class="muted">Se genera incluso con el juego cerrado (${Math.round(ECON.offlineEfficiency * 100)}%, máx. ${ECON.offlineCapHours}h).</p>
       </div>
       <div class="card">
@@ -132,7 +134,7 @@ function renderGuild(p) {
     </div>
     <div class="card muted small">
       Beta · guardado automático · <a href="#" id="hard-reset">reiniciar todo</a> ·
-      arte CC0 «Ninja Adventure» de pixel-boy
+      gráficos originales de Guildbound · sonido CC0 «Ninja Adventure» de pixel-boy
     </div>`;
   p.prepend(dailyPanel(rerenderSection));
   p.insertBefore(hallsPanel(rerenderSection), p.lastElementChild);
@@ -162,7 +164,7 @@ function renderHeroes(p) {
 
   updateSynInfo();
   $$('.hero-card canvas, .team-slot canvas').forEach(c => {
-    if (c.dataset.arch) attachHeroCanvas(c, c.dataset.arch, c.dataset.rar, 'walk');
+    if (c.dataset.arch) attachHeroCanvas(c, c.dataset.arch, c.dataset.rar, c.closest('.team-slot') ? 'walk' : 'idle');
   });
   $$('.hero-card').forEach(el => el.addEventListener('click', () => {
     audio.sfx('click');
@@ -187,7 +189,7 @@ function teamSlotHTML(id, i) {
   const arch = G.archetypeById(h.archetype);
   const rar = G.rarityById(h.rarity);
   return `<div class="team-slot" data-slot="${i}" data-rarity="${rar.id}">
-    <canvas width="84" height="100" data-arch="${h.archetype}" data-rar="${h.rarity}"></canvas>
+    <canvas width="88" height="106" data-arch="${h.archetype}" data-rar="${h.rarity}"></canvas>
     <div class="slot-name" style="color:${rar.color}">${arch.name}</div>
   </div>`;
 }
@@ -198,7 +200,7 @@ function heroCardHTML(h) {
   const inTeam = G.state.team.includes(h.id);
   return `<div class="hero-card ${selectedHeroId === h.id ? 'selected' : ''}" data-id="${h.id}" data-rarity="${rar.id}">
     ${inTeam ? '<div class="in-team">EN EQUIPO</div>' : ''}
-    <canvas width="110" height="120" data-arch="${h.archetype}" data-rar="${h.rarity}"></canvas>
+    <canvas width="132" height="168" data-arch="${h.archetype}" data-rar="${h.rarity}"></canvas>
     <div class="hc-name" style="color:${rar.color}">${arch.name}</div>
     <div class="hc-sub">${rar.name} · Nv ${h.level} · ${starStr(h.stars)}</div>
     <div class="hc-power">⚡ ${G.fmt(G.heroPower(h))}</div>
@@ -217,26 +219,26 @@ function renderHeroDetail() {
     <div class="card hero-panel" data-rarity="${rar.id}">
       <div class="hp-left">
         <div class="hp-face"></div>
-        <canvas id="detail-canvas" width="170" height="200"></canvas>
+        <canvas id="detail-canvas" width="200" height="214"></canvas>
       </div>
       <div class="hp-info">
         <h2 style="color:${rar.color}">${arch.name} <span class="hp-rarity">${rar.name}</span></h2>
         <p class="muted">${arch.desc}</p>
         <p><b>${arch.role}</b> · ${arch.position === 'front' ? 'Vanguardia' : arch.position === 'mid' ? 'Línea media' : 'Retaguardia'} · Nivel ${h.level} · ${starStr(h.stars)}</p>
         <div class="stat-row">
-          <span>❤️ ${G.fmt(s.hp)}</span><span>⚔️ ${G.fmt(s.atk)}</span><span>🛡️ ${G.fmt(s.def)}</span><span>💨 ${G.fmt(s.spd)}</span>
+          ${[['hp', 'Vida'], ['atk', 'Ataque'], ['def', 'Defensa'], ['spd', 'Velocidad']].map(([k, n]) => `<span title="${n}">${ico(k, 24, n)} ${G.fmt(s[k])}</span>`).join('')}
         </div>
         <p>Poder: <b>⚡ ${G.fmt(G.heroPower(h))}</b></p>
         <p class="small">✨ <b>${SKILLS[h.archetype].name}</b> (cada ${SKILLS[h.archetype].every} acciones): ${SKILLS[h.archetype].desc}</p>
 
         <div class="equip-slots">
-          ${renderEquipSlot(h, 'arma', '🗡️ Arma')}
-          ${renderEquipSlot(h, 'armadura', '🛡️ Armadura')}
+          ${renderEquipSlot(h, 'arma', `${ico('sword', 24)} Arma`)}
+          ${renderEquipSlot(h, 'armadura', `${ico('plate', 24)} Armadura`)}
         </div>
 
         <div class="btn-row">
           <button class="btn btn-primary" id="btn-levelup" ${G.state.gold < cost ? 'disabled' : ''}>
-            Subir a Nv ${h.level + 1} — 🪙 ${G.fmt(cost)}
+            Subir a Nv ${h.level + 1} — ${ico('gold', 20)} ${G.fmt(cost)}
           </button>
           <button class="btn btn-primary" id="btn-levelup-10" ${G.state.gold < cost ? 'disabled' : ''}>
             Subir máx (hasta 10)
@@ -245,7 +247,7 @@ function renderHeroDetail() {
       </div>
     </div>`;
   box.querySelector('.hp-face').appendChild(facePortrait(h.archetype, h.rarity, 84));
-  attachHeroCanvas($('#detail-canvas'), h.archetype, h.rarity, 'walk');
+  attachHeroCanvas($('#detail-canvas'), h.archetype, h.rarity, 'idle');
 
   $$('.equip-slot').forEach(el => el.addEventListener('click', () => {
       openInventoryModal(h.id, el.dataset.type);
@@ -361,6 +363,7 @@ function updateSynInfo() {
 }
 
 // ---------- Expediciones ----------
+let scene = null;
 function renderDungeon(p) {
   const era = G.eraData();
   const d = G.state.dungeon;
@@ -369,9 +372,7 @@ function renderDungeon(p) {
       <h2>⚔️ ${era.biome.name}</h2>
       <div id="scene-holder"></div>
 
-      <div id="dq-hud" style="display:flex; gap:8px; margin: 10px 0; min-height: 40px;">
-          <!-- Dragon Quest style party HUD goes here -->
-      </div>
+      <div id="party-hud"></div>
 
       <p>Poder del equipo: <b id="dg-power">${G.fmt(G.teamPower())}</b> · Mejor profundidad: <b id="dg-best">${d.bestDepth}</b></p>
       <div id="dg-status"></div>
@@ -391,7 +392,9 @@ function renderDungeon(p) {
     rerenderSection();
   });
   p.insertBefore(contractsPanel(rerenderSection), p.lastElementChild);
-  attachDungeonScene($('#scene-holder'), G);
+  // Al repintar el panel se conserva la escena 3D ya montada
+  if (scene && scene.era === G.state.era && scene.view && getStage().view === scene.view) $('#scene-holder').replaceWith(scene.box);
+  else scene = { era: G.state.era, box: $('#scene-holder'), view: attachDungeonScene($('#scene-holder'), G) };
   refreshDungeonLive();
 }
 
@@ -407,24 +410,26 @@ function refreshDungeonLive() {
         : `<p class="muted">Expedición detenida. Piso 1: poder ${G.fmt(G.enemyPowerAt(1))}.</p>`;
   }
 
-  // DQ HUD
-  const hud = $('#dq-hud');
+  // Grupo: retrato, vida y barra de acción. Se crea una vez y luego solo se actualiza
+  const hud = $('#party-hud');
   if (hud) {
-      if (d.running && d.combat.party) {
-          hud.innerHTML = d.combat.party.map(p => {
-              const arch = G.archetypeById(p.hero.archetype);
-              const pct = Math.max(0, p.hp / p.maxHp * 100);
-              const color = pct > 50 ? '#86efac' : pct > 20 ? '#f5c542' : '#ff6b6b';
-              return `
-              <div style="flex:1; border: 2px solid var(--border2); border-radius: 6px; padding: 6px; background: rgba(0,0,0,0.5); text-align:center;">
-                  <div style="font-size:0.8rem; font-weight:bold; color:var(--gold); white-space:nowrap; overflow:hidden;">${arch.name}</div>
-                  <div style="font-size:0.9rem; color:${color};">${G.fmt(p.hp)}/${G.fmt(p.maxHp)}</div>
-                  <div style="height:4px; background:#111; margin-top:4px; border-radius:2px;"><div style="height:100%; width:${pct}%; background:${color};"></div></div>
-              </div>`;
-          }).join('');
-      } else {
-          hud.innerHTML = '';
+      const party = d.running && d.combat?.party || [], key = party.map(p => p.hero.id).join();
+      if (hud.dataset.key !== key) {
+          hud.dataset.key = key;
+          hud.replaceChildren(...party.map(p => {
+              const el = document.createElement('div');
+              el.className = 'party-card';
+              el.append(facePortrait(p.hero.archetype, p.hero.rarity, 52));
+              el.insertAdjacentHTML('beforeend', `<div class="pc-info"><div class="pc-name">${G.archetypeById(p.hero.archetype).name}<small>Nv ${p.hero.level}</small></div><div class="pc-bar"><i></i></div><div class="pc-hp"></div></div>`);
+              return el;
+          }));
       }
+      party.forEach((p, i) => {
+          const el = hud.children[i], pct = Math.max(0, p.hp / p.maxHp * 100), bar = el.querySelector('i');
+          el.classList.toggle('down', p.hp <= 0);
+          bar.style.width = pct + '%'; bar.className = pct > 50 ? '' : pct > 20 ? 'warn' : 'crit';
+          el.querySelector('.pc-hp').textContent = `${G.fmt(Math.max(0, p.hp))} / ${G.fmt(p.maxHp)}`;
+      });
   }
 
   refreshContracts();
@@ -455,46 +460,11 @@ function refreshDungeonLive() {
 
 function showItemPopup(drop) {
     const popup = document.createElement('div');
-    popup.style.cssText = `
-        position: fixed; top: 30%; left: 50%; transform: translate(-50%, -50%);
-        background: linear-gradient(180deg, var(--card2), var(--card));
-        border: 3px solid var(--gold); border-radius: 12px;
-        padding: 20px 40px; text-align: center; z-index: 1000;
-        box-shadow: 0 0 50px rgba(245, 197, 66, 0.4), 0 10px 30px rgba(0,0,0,0.8);
-        animation: drop-pop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-    `;
-
-    // Fallback a un cofre si no carga el sprite, pero el ideal es item-baseId
-    const imgSrc = `assets/items/${drop.baseId}.png`; // O usar el asset del diccionario
-    // En JS vanilla es más fácil usar los mismos paths de assets.js para el src de img
-
-    // Como el diccionario ITEMS no es público directamente sin importar, sabemos
-    // que hemos llamado a los resources "item-sword", etc en assets.js.
-    // Extraemos la imagen si está cargada o fallamos al genérico:
-    import('./assets.js').then(A => {
-        const imgEl = A.get(`item-${drop.baseId}`)?.cloneNode() || A.get('item-chest')?.cloneNode();
-        if (imgEl) {
-            imgEl.style.width = '64px';
-            imgEl.style.height = '64px';
-            imgEl.style.imageRendering = 'pixelated';
-            popup.insertBefore(imgEl, popup.firstChild);
-        }
-    });
-
-    popup.innerHTML += `
-        <h2 style="color:var(--gold); margin: 10px 0 5px; font-family:var(--serif);">¡Objeto Encontrado!</h2>
-        <p style="font-size:1.1rem; font-weight:bold;">${drop.name}</p>
-        <p class="muted small" style="margin-top:5px;">Añadido al inventario</p>
-    `;
-
+    popup.className = 'drop-popup';
+    popup.innerHTML = `${ico(drop.baseId, 72)}<h2>¡Objeto encontrado!</h2><p><b>${drop.name}</b></p><p class="muted small">Añadido al almacén</p>`;
     document.body.appendChild(popup);
-    import('./audio.js').then(a => a.sfx('levelup', 0.5));
-
-    // Remover despues de 3 segundos
-    setTimeout(() => {
-        popup.style.animation = 'fadeout 0.4s forwards';
-        setTimeout(() => popup.remove(), 400);
-    }, 2800);
+    audio.sfx('levelup', 0.5);
+    setTimeout(() => { popup.classList.add('closing'); setTimeout(() => popup.remove(), 400); }, 2800);
 }
 
 // ---------- Almacén de Objetos ----------
@@ -507,7 +477,7 @@ function renderInventory(p) {
     <div class="card">
       <h2>🎒 Inventario del Gremio</h2>
       <p class="muted">Aquí se guardan las reliquias y equipo obtenido en las expediciones.</p>
-      <div style="display:flex; flex-wrap:wrap; gap:12px; margin-top:16px;" id="inv-list">
+      <div id="inv-list">
         ${invData.length === 0 ? '<p class="muted">El almacén está vacío. ¡Envía a tus héroes de expedición!</p>' : ''}
       </div>
     </div>`;
@@ -517,34 +487,20 @@ function renderInventory(p) {
     invData.forEach(item => {
         if (!item.stats) return;
         const el = document.createElement('div');
-        el.className = 'equip-slot';
-        el.style.width = '160px';
-        el.style.display = 'flex';
-        el.style.flexDirection = 'column';
-        el.style.alignItems = 'center';
+        el.className = 'equip-slot inv-card';
 
         const statStr = Object.entries(item.stats.stats).map(([k,v]) => `${k.toUpperCase()} +${v}`).join('<br>');
         const isEquipped = G.state.heroes.find(h => h.equipment && (h.equipment.arma === item.id || h.equipment.armadura === item.id));
         const eqBy = isEquipped ? `<span style="color:#ff6b6b;font-size:0.7em;display:block;">Equipado por ${G.archetypeById(isEquipped.archetype).name}</span>` : '';
 
         el.innerHTML = `
-            <div style="width:48px; height:48px; margin-bottom:8px;" id="icon-${item.id}"></div>
+            ${ico(item.raw.baseId, 48)}
             <div class="equip-item-name" style="font-size:0.9rem;">${item.stats.name}</div>
             <div class="equip-item-stats" style="margin-bottom:4px;">${statStr}</div>
             ${eqBy}
         `;
         list.appendChild(el);
 
-        // Añadir imagen async
-        import('./assets.js').then(A => {
-            const imgEl = A.get(`item-${item.raw.baseId}`)?.cloneNode() || A.get('item-chest')?.cloneNode();
-            if (imgEl) {
-                imgEl.style.width = '100%';
-                imgEl.style.height = '100%';
-                imgEl.style.imageRendering = 'pixelated';
-                el.querySelector(`#icon-${item.id}`).appendChild(imgEl);
-            }
-        });
     });
 }
 
@@ -557,19 +513,21 @@ function renderRecruit(p) {
     <div class="card recruit-card">
       <h2>✨ Contratos del Gremio</h2>
       <p class="muted">«¿Buscas espadas para tu compañía? Firma un contrato mágico y veamos quién responde a la llamada…»</p>
-      <p>Coste: 🎟️ <b>${G.pullCost()}</b> · Tienes: <b>${G.fmt(G.state.tokens)}</b></p>
+      <div class="recruit-stage">${ARCHETYPES.map((a, i) => `<figure><canvas width="132" height="168" data-arch="${a.id}" data-rar="${pool[(i * 2 + 3) % pool.length].id}"></canvas><figcaption>${a.name}</figcaption></figure>`).join('')}</div>
+      <p>Coste: ${ico('token', 20)} <b>${G.pullCost()}</b> · Tienes: <b>${G.fmt(G.state.tokens)}</b></p>
       <p class="muted">Pity: Épico+ garantizado cada ${ECON.pityThreshold} — llevas <b>${G.state.pityCounter}/${ECON.pityThreshold}</b>.
       Rareza máx. de la Era: <b>${cap}</b>.</p>
       <div class="btn-row">
-        <button class="btn btn-primary btn-big" id="btn-pull" ${G.canPull() ? '' : 'disabled'}>Firmar Contrato 🎟️${G.pullCost()}</button>
+        <button class="btn btn-primary btn-big" id="btn-pull" ${G.canPull() ? '' : 'disabled'}>Firmar Contrato ${ico('token', 20)}${G.pullCost()}</button>
       </div>
       <div class="rates small muted">
         ${pool.map(r => `<span style="color:${r.color}">${r.name} ${(r.weight / total * 100).toFixed(1)}%</span>`).join(' · ')}
       </div>
     </div>
     <div class="card small muted">
-      🎟️ Las fichas de reclutamiento caen de los <b>jefes</b> (cada ${ECON.bossEvery} pisos) y se ganan con encargos, logros y la recompensa diaria. Duplicado → +1★ (máx ${ECON.maxStars}).
+      ${ico('token', 20)} Las fichas de reclutamiento caen de los <b>jefes</b> (cada ${ECON.bossEvery} pisos) y se ganan con encargos, logros y la recompensa diaria. Duplicado → +1★ (máx ${ECON.maxStars}).
     </div>`;
+  $$('.recruit-stage canvas').forEach(c => attachHeroCanvas(c, c.dataset.arch, c.dataset.rar));
   $('#btn-pull')?.addEventListener('click', () => {
     const reward = G.doPull();
     if (!reward) return;

@@ -3,7 +3,7 @@
 // del juego (pilar de diseño nº3). Se usa para: pulls de
 // reclutamiento y recompensas diarias / de Era.
 // ============================================================
-import { renderHeroCanvas } from './sprites.js';
+import { renderHeroCanvas } from './heroVisual.js';
 import * as A from './assets.js';
 
 // Abre el overlay de revelado. Dos formas de reward:

@@ -135,7 +135,7 @@ export function spriteSheet(key, source, fw, fh, { smooth = false, filter = null
 
 // ---------- Actor: sprite vertical con luz, sombra y destello ----------
 export class Actor extends THREE.Group {
-  constructor(sheet, height, { selfLight = 0.1, aura = null } = {}) {
+  constructor(sheet, height, { selfLight = 0.3, aura = null } = {}) {
     super();
     this.sheet = sheet; this.h = height; this.w = height * sheet.fw / sheet.fh;
     const geo = new THREE.PlaneGeometry(this.w, this.h); geo.translate(0, this.h / 2, 0);
@@ -154,7 +154,7 @@ export class Actor extends THREE.Group {
         .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
           float dz = pxHash(floor(vMapUv * vec2(textureSize(map, 0)))); if (dz < uDissolve) discard;`)
         .replace('#include <opaque_fragment>', `
-          outgoingLight = mix(outgoingLight, uFlashCol * 2.2, uFlash);
+          outgoingLight = mix(outgoingLight, uFlashCol * 1.5, uFlash);
           outgoingLight += uEdge * 3.0 * step(dz, uDissolve + 0.12) * step(0.001, uDissolve);
           #include <opaque_fragment>`);
     };
@@ -167,7 +167,7 @@ export class Actor extends THREE.Group {
     this.blob.rotation.x = -Math.PI / 2; this.blob.position.y = 0.02; this.blob.scale.set(this.w * 0.85, this.w * 0.4, 1);
     this.add(this.blob);
     if (aura) {
-      this.aura = glowSprite(aura, this.w * 1.9, 0.35); this.aura.position.set(0, this.h * 0.45, -0.12); this.add(this.aura);
+      this.aura = glowSprite(aura, this.w * 1.7, 0.35); this.aura.position.set(0, this.h * 0.55, -1.2); this.add(this.aura);
     }
     this.setFrame(0, 0);
   }
