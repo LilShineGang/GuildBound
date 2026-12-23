@@ -1,304 +1,262 @@
 // ============================================================
-// Escena de mazmorra v2: sprites profesionales del pack
-// (monstruos por Era, héroes animados andando/atacando),
-// FX de impacto, números de daño, jefes con barra y banner.
+// Escena de mazmorra v4 (HD-2D): diorama 3D con sprites, luz
+// dinámica y profundidad de campo. Representa el combate REAL:
+// enemigos, PV, daño y muertes salen de G.state / G.onCombat.
 // ============================================================
+import * as THREE from './vendor/three.module.min.js';
 import * as A from './assets.js';
 import * as audio from './audio.js';
+import { getStage, webglAvailable } from './hd2d/stage.js';
+import { createDiorama } from './hd2d/diorama.js';
+import { BIOMES } from './hd2d/biomes.js';
+import { Actor, glowSprite, spriteSheet } from './hd2d/kit.js';
+import { heroDef, monsterDef } from './hd2d/cast.js';
+import { createCombatFeed } from './combatFeed.js';
 
-const H = 300;
-
-// Monstruos del pack por Era + jefe
-const ERA_MONSTERS = {
-  1: { pool: [1, 2, 3, 4], boss: 21 },
-  2: { pool: [5, 6, 7, 8], boss: 20 },
-  3: { pool: [9, 10, 11, 12], boss: 19 },
-  4: { pool: [13, 14, 15, 16, 17, 18], boss: 22 },
-};
-
-function mulberry32(seed) {
-  return function () {
-    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
-    let z = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    z = (z + Math.imul(z ^ (z >>> 7), 61 | z)) ^ z;
-    return ((z ^ (z >>> 14)) >>> 0) / 4294967296;
-  };
-}
+const RANGED = { mage: 0x9f7bff, cleric: 0xffe9a0, ranger: 0xb8ff9a };
+const HIT_FX = { warrior: 1, rogue: 2, ranger: 3, mage: 4, cleric: 6 };
+const HERO_COLOR = { warrior: '#ffd166', rogue: '#ffb38a', ranger: '#c3f584', mage: '#c9b0ff', cleric: '#fff0b0' };
+const PARTY_X = { front: -1.5, mid: -3.0, back: -4.4 };
+const FOE_SPOTS = [[1.9, 0.2], [3.5, -0.9], [3.9, 1.2], [5.3, 0.1]];
+const ease = k => 1 - (1 - k) ** 3;
 
 export function attachDungeonScene(container, G) {
-  const canvas = document.createElement('canvas');
-  canvas.className = 'dungeon-scene';
-  container.appendChild(canvas);
-  const ctx = canvas.getContext('2d');
+  container.classList.add('scene-frame');
+  if (!webglAvailable()) {
+    container.innerHTML = '<p class="scene-fallback">Tu navegador no permite gráficos 3D (WebGL 2). La expedición sigue funcionando: consulta el registro.</p>';
+    return null;
+  }
+  const stage = getStage(), era = G.eraData();
+  const dio = createDiorama(BIOMES[era.id] ?? BIOMES[1]);
+  const feed = createCombatFeed(G);
 
-  let t = 0, last = performance.now();
-  let lastFloor = -1;
-  let bannerT = 0, bannerText = '';
-  let scrollX = 0;
-  let enemies = [];
-  let damageNums = [];
-  let fxAnims = [];   // {n, x, y, t0, dur, size}
-  let heroFx = [];
+  const hud = document.createElement('canvas'); hud.className = 'scene-hud';
+  const banner = document.createElement('div'); banner.className = 'scene-banner';
+  const bossBar = document.createElement('div'); bossBar.className = 'boss-bar hidden';
+  bossBar.innerHTML = '<div class="boss-name"></div><div class="boss-track"><i class="lag"></i><i class="now"></i></div><div class="boss-hp"></div>';
+  const hint = document.createElement('div'); hint.className = 'scene-hint';
+  container.append(hud, bossBar, banner, hint);
+  const ctx = hud.getContext('2d');
 
-  function spawnFloor(floor) {
-    const era = G.eraData();
-    const cfg = ERA_MONSTERS[era.id] ?? ERA_MONSTERS[1];
-    const rng = mulberry32(floor * 7919 + era.id * 104729);
-    enemies = [];
-    const isBoss = floor % 5 === 0;
-    if (isBoss) {
-      enemies.push({ mon: cfg.boss, frac: 1, phase: rng() * 6, flash: 0, dead: false, deadT: 0 });
-      bannerText = `PISO ${floor} — ¡JEFE!`;
-      audio.sfx('boss', 0.4);
-    } else {
-      const n = 2 + Math.floor(rng() * 2);
-      for (let i = 0; i < n; i++) {
-        enemies.push({
-          mon: cfg.pool[Math.floor(rng() * cfg.pool.length)],
-          frac: (i + 1) / n, phase: rng() * 6, flash: 0, dead: false, deadT: 0,
-        });
+  const heroes = new Map(), foes = new Map();
+  const numbers = [], bolts = [], fx = [], timers = [];
+  let speed = 0, bannerT = 0, zoomT = 0;
+  const later = (s, f) => timers.push({ s, f });
+  const tmp = new THREE.Vector3();
+
+  // ---------- Actores ----------
+  function syncParty() {
+    const live = feed.party();
+    const list = live.length ? live.map(p => ({ h: p.hero, p })) : G.state.team.filter(Boolean).map(id => ({ h: G.heroById(id) })).filter(o => o.h);
+    const keep = new Set(), used = {};
+    for (const { h, p } of list) {
+      const arch = G.archetypeById(h.archetype), pos = arch.position, k = used[pos] = (used[pos] ?? -1) + 1;
+      keep.add(h.id);
+      let u = heroes.get(h.id);
+      if (!u) {
+        const def = heroDef(h.archetype, h.rarity), actor = new Actor(def.sheet, def.height, { aura: G.rarityById(h.rarity)?.aura });
+        u = { id: h.id, def, actor, arch: h.archetype, act: null, ph: Math.random() * 3, hurt: 0 };
+        dio.scene.add(actor); heroes.set(h.id, u);
       }
-      bannerText = `PISO ${floor}`;
+      u.home = [PARTY_X[pos] - k * 0.75, { front: 0.5, mid: -0.45, back: 0.9 }[pos] + (k % 2 ? -1.25 : 0) * (k ? 1 : 0)];
+      u.p = p; u.down = p ? p.hp <= 0 : false;
     }
-    bannerT = 1.2;
-    heroFx = [0, 1, 2].map(() => ({ lunge: 0, cd: Math.random() * 0.5 }));
+    for (const [id, u] of heroes) if (!keep.has(id)) { dio.scene.remove(u.actor); u.actor.dispose(); heroes.delete(id); }
   }
 
-  function addDamage(x, y, txt, color) {
-    damageNums.push({ x, y, txt, life: 1, color });
-    if (damageNums.length > 24) damageNums.shift();
+  function spawnFoe(e, i, n) {
+    if (foes.has(e.uid)) return;
+    const def = monsterDef(e.mon, e.boss), actor = new Actor(def.sheet, def.height, { selfLight: 0.14, aura: e.boss ? '#ff4a3a' : null });
+    const spot = e.boss ? [3.1, 0] : FOE_SPOTS[i % 4];
+    foes.set(e.uid, { id: e.uid, e, def, actor, home: spot, enter: 0, act: null, ph: Math.random() * 3, shown: e.hp, lag: e.hp, hurt: 0, dead: 0, boss: e.boss, pending: 0 });
+    dio.scene.add(actor);
+  }
+  function removeFoe(f) { dio.scene.remove(f.actor); f.actor.dispose(); foes.delete(f.id); }
+
+  // ---------- Efectos ----------
+  const head = u => tmp.copy(u.actor.position).add({ x: 0, y: u.actor.h * 0.95, z: 0 }).clone();
+  const chest = u => tmp.copy(u.actor.position).add({ x: 0, y: u.actor.h * 0.5, z: 0.15 }).clone();
+  function number(u, txt, color, big) {
+    numbers.push({ p: head(u), txt, color, big, t: 0, dx: (Math.random() - 0.5) * 0.5 });
+    if (numbers.length > 30) numbers.shift();
+  }
+  function burst(n, pos, size) {
+    const img = A.get('fx' + n); if (!img) return;
+    const fh = img.naturalHeight, sheet = spriteSheet('fx' + n, img, fh, fh);
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: sheet.map.clone(), transparent: true, depthWrite: false, color: new THREE.Color(1.7, 1.7, 1.7) }));
+    m.material.map.repeat.set(1 / sheet.cols, 1); m.material.map.needsUpdate = true;
+    m.position.copy(pos); m.position.z += 0.4; m.scale.setScalar(size); m.renderOrder = 6; dio.scene.add(m);
+    fx.push({ m, n: sheet.cols, t: 0, dur: 0.38 });
+  }
+  function flashLight(pos, color, power) { dio.fxLight.color.set(color); dio.fxLight.position.copy(pos).add({ x: 0, y: 0.4, z: 1.2 }); dio.fxLight.intensity = power; }
+  function bolt(from, to, color, hit) {
+    const m = glowSprite(color, 0.9, 1); m.material.color.multiplyScalar(2.4); dio.scene.add(m);
+    bolts.push({ m, a: chest(from), b: () => chest(to), t: 0, dur: 0.26, hit, color });
   }
 
-  function shadeHex(hex, amt) {
-    const n = parseInt(hex.slice(1), 16);
-    const r = Math.max(0, Math.min(255, (n >> 16) + amt));
-    const g = Math.max(0, Math.min(255, ((n >> 8) & 0xff) + amt));
-    const b = Math.max(0, Math.min(255, (n & 0xff) + amt));
-    return `rgb(${r},${g},${b})`;
+  // ---------- Dirección de los sucesos ----------
+  function play(ev) {
+    if (ev.type === 'floor') { showBanner(ev.boss ? `Piso ${ev.floor} · Jefe` : `Piso ${ev.floor}`, ev.boss); if (ev.boss) audio.sfx('boss', 0.4); }
+    else if (ev.type === 'spawn') { ev.enemies.forEach((e, i) => spawnFoe(e, i, ev.enemies.length)); if (ev.enemies.some(e => e.boss)) zoomT = 1; }
+    else if (ev.type === 'attack') attack(ev);
+    else if (ev.type === 'skill') { const u = (ev.side === 'enemy' ? foes : heroes).get(ev.from); if (u) { number(u, ev.name, '#ffe9a8', false); flashLight(chest(u), RANGED[u.arch] ?? 0xffc070, 26); } }
+    else if (ev.type === 'heal') {
+      const u = heroes.get(ev.to), s = heroes.get(ev.from); if (!u) return;
+      if (s) s.act = { t: 0, dur: 0.4, kind: 'cast' };
+      later(0.16, () => { number(u, '+' + ev.amount, '#8dffa8', false); burst(6, chest(u), 1.9); flashLight(chest(u), 0x9dffb0, 22); });
+    } else if (ev.type === 'ko' && ev.side === 'enemy') { const f = foes.get(ev.id); if (f) f.ko = true; }
+    else if (ev.type === 'end' && ev.reason === 'defeat') showBanner('Expedición derrotada', true);
   }
 
-  function tri(cx, baseY, halfW, hh) {
-    ctx.beginPath();
-    ctx.moveTo(cx - halfW, baseY); ctx.lineTo(cx, baseY - hh); ctx.lineTo(cx + halfW, baseY);
-    ctx.closePath(); ctx.fill();
+  function attack(ev) {
+    const mine = ev.side === 'hero', a = (mine ? heroes : foes).get(ev.from), b = (mine ? foes : heroes).get(ev.to);
+    if (!b) return;
+    const ranged = mine && RANGED[a?.arch];
+    b.pending++;
+    const impact = () => {
+      b.pending--; b.hurt = 1;
+      if (b.shown !== undefined) b.shown = Math.max(0, b.shown - ev.dmg);
+      number(b, ev.crit ? ev.dmg + '!' : String(ev.dmg), mine ? (ev.crit ? '#fff3b0' : HERO_COLOR[a?.arch] ?? '#ffffff') : '#ff8a7a', ev.crit);
+      burst(mine ? HIT_FX[a?.arch] ?? 1 : 5, chest(b), (ev.crit ? 2.5 : 1.8) * (b.boss ? 1.4 : 1));
+      flashLight(chest(b), mine ? ranged || 0xffd9a0 : 0xff6a4a, ev.crit ? 60 : 30);
+      dio.cam.shake = Math.min(1, dio.cam.shake + (ev.crit ? 0.65 : mine ? 0.22 : 0.35));
+      audio.sfx('hit', ev.crit ? 0.32 : 0.18);
+    };
+    if (!a) return impact();
+    a.act = { t: 0, dur: ranged ? 0.42 : 0.5, kind: ranged ? 'cast' : 'melee', to: b };
+    if (ranged) later(0.12, () => bolt(a, b, ranged, impact)); else later(0.2, impact);
   }
 
-  function drawBackground(w, era, running, dt) {
-    const sky = ctx.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, era.biome.sky);
-    sky.addColorStop(1, shadeHex(era.biome.sky, -18));
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, w, H);
-    if (running) scrollX += dt * 26;
+  function showBanner(text, hot) { banner.textContent = text; banner.classList.toggle('hot', !!hot); banner.classList.add('show'); bannerT = 1.7; }
 
-    ctx.fillStyle = shadeHex(era.biome.sky, 12);
-    const far = scrollX * 0.25;
-    for (let x = -((far) % 160) - 160; x < w + 160; x += 160) {
-      if (era.id === 1) { tri(x + 30, 210, 46, 120); tri(x + 95, 210, 60, 160); }
-      else if (era.id === 2) {
-        ctx.fillRect(x + 40, 90, 12, 120);
-        ctx.beginPath(); ctx.arc(x + 46, 88, 38, 0, 7); ctx.fill();
-        ctx.beginPath(); ctx.arc(x + 110, 108, 30, 0, 7); ctx.fill();
-        ctx.fillRect(x + 106, 118, 9, 92);
+  // ---------- Cuadro ----------
+  function poseUnit(u, dt, t, dir, walking) {
+    const a = u.actor; let x = u.home[0], z = u.home[1], y = 0, anim = walking ? 'walk' : 'idle';
+    if (u.act) {
+      u.act.t += dt; const k = u.act.t / u.act.dur;
+      if (k >= 1) u.act = null;
+      else {
+        anim = 'attack';
+        const s = k < 0.4 ? ease(k / 0.4) : 1 - ease((k - 0.4) / 0.6);
+        if (u.act.kind === 'melee') {
+          const q = u.act.to.actor.position, gap = (u.act.to.actor.w + a.w) * 0.36 * dir;
+          x += (q.x - gap - x) * s; z += (q.z + 0.1 - z) * s; y = Math.sin(Math.min(1, k / 0.4) * Math.PI) * 0.35;
+        } else x += dir * 0.18 * s;
       }
-      else if (era.id === 3) { tri(x + 30, 212, 34, 96); tri(x + 60, 212, 22, 140); tri(x + 120, 212, 40, 70); }
-      else { ctx.fillRect(x + 30, 60, 26, 150); ctx.fillRect(x + 100, 100, 34, 112); }
     }
-    if (era.id === 4) {
-      const rng = mulberry32(42);
-      for (let i = 0; i < 40; i++) {
-        const sx = rng() * w, sy = rng() * 140;
-        ctx.globalAlpha = 0.3 + 0.7 * Math.abs(Math.sin(t * 1.5 + i));
-        ctx.fillStyle = '#cfd3ff';
-        ctx.fillRect(sx, sy, 2, 2);
-        ctx.globalAlpha = 1;
-      }
-    }
-
-    ctx.fillStyle = shadeHex(era.biome.ground, -8);
-    ctx.fillRect(0, 150, w, 62);
-    const mid = scrollX * 0.6;
-    for (let x = -(mid % 220) - 220; x < w + 220; x += 220) {
-      ctx.fillStyle = '#3a2c1c';
-      ctx.fillRect(x + 120, 158, 5, 22);
-      const flick = 0.7 + 0.3 * Math.sin(t * 11 + x);
-      const g = ctx.createRadialGradient(x + 122, 154, 2, x + 122, 154, 34 * flick);
-      g.addColorStop(0, 'rgba(255,180,80,0.55)');
-      g.addColorStop(1, 'rgba(255,140,40,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(x + 122, 154, 34, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ffcf6e';
-      ctx.fillRect(x + 120, 148, 5, 8);
-    }
-
-    ctx.fillStyle = era.biome.ground;
-    ctx.fillRect(0, 212, w, H - 212);
-    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
-    ctx.lineWidth = 2;
-    const g0 = scrollX % 56;
-    for (let x = -g0; x < w; x += 56) {
-      ctx.beginPath(); ctx.moveTo(x, 212); ctx.lineTo(x - 18, H); ctx.stroke();
-    }
-    ctx.beginPath(); ctx.moveTo(0, 212); ctx.lineTo(w, 212); ctx.stroke();
-    const amb = ctx.createLinearGradient(0, 130, 0, H);
-    amb.addColorStop(0, era.biome.accent + '00');
-    amb.addColorStop(1, era.biome.accent + '22');
-    ctx.fillStyle = amb;
-    ctx.fillRect(0, 130, w, H - 130);
+    u.hurt = Math.max(0, u.hurt - dt * 4.5);
+    x -= dir * u.hurt * 0.22;
+    a.position.set(x, 0, z); a.mesh.position.y = y;
+    a.fx.uFlash.value = u.hurt > 0.55 ? (u.hurt - 0.55) * 1.7 : 0;
+    a.fx.uFlashCol.value.set(dir > 0 ? 0xff7060 : 0xffffff);
+    const br = anim === 'idle' ? Math.sin(t * 2.6 + u.ph) * 0.018 : 0;
+    a.mesh.scale.set(1 - br, 1 + br, 1);
+    if (u.hurt > 0.3 && !u.act) anim = 'hurt';
+    a.setFrame(...u.def.frame(anim, t + u.ph, u.act ? u.act.t / u.act.dur : 0));
+    if (a.aura) a.aura.material.opacity = 0.24 + 0.08 * Math.sin(t * 2.2 + u.ph);
   }
 
-  function frame(now) {
-    if (!canvas.isConnected) return;
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now; t += dt;
-
-    const w = canvas.clientWidth || 600;
-    if (canvas.width !== w) { canvas.width = w; canvas.height = H; }
-
+  function update(dt, t) {
     const d = G.state.dungeon;
-    const era = G.eraData();
-    drawBackground(w, era, d.running, dt);
+    syncParty();
+    for (const ev of feed.drain()) play(ev);
+    for (let i = timers.length - 1; i >= 0; i--) if ((timers[i].s -= dt) <= 0) timers.splice(i, 1)[0].f();
 
-    if (d.running && d.floor !== lastFloor) { lastFloor = d.floor; spawnFloor(d.floor); }
-    if (!d.running) lastFloor = -1;
+    // Los enemigos existen mientras el combate los tenga con vida
+    const real = feed.enemies(), byId = new Map(real.map(e => [e.uid, e]));
+    real.forEach((e, i) => { if (!foes.has(e.uid) && e.hp > 0) spawnFoe(e, i, real.length); });
+    const fighting = [...foes.values()].some(f => !f.dead);
+    const target = d.running && !fighting ? 3.1 : 0;
+    speed += (target - speed) * Math.min(1, dt * 5);
+    const walking = speed > 0.6;
 
-    const groundY = 272;
-    const team = G.state.team.filter(Boolean).map(id => G.heroById(id)).filter(Boolean);
-
-    // --- Enemigos (pack) ---
-    if (d.running && enemies.length) {
-      const isBoss = d.floor % 5 === 0;
-      enemies.forEach((e, i) => {
-        if (!e.dead && d.floorProgress >= e.frac * 0.92) {
-          e.dead = true; e.deadT = 0;
-          fxAnims.push({ n: 5, x: w - 110 - i * 84, y: groundY - 70, t0: t, dur: 0.5, size: 72 });
-        }
-        if (e.dead) { e.deadT += dt; if (e.deadT > 0.4) return; }
-        const size = isBoss ? 128 : 64;
-        const ex = w - 110 - i * 84;
-        e.flash = Math.max(0, e.flash - dt * 4);
-        ctx.save();
-        if (e.dead) { ctx.globalAlpha = 1 - e.deadT / 0.4; ctx.translate(0, -e.deadT * 40); }
-        A.drawShadow(ctx, ex, groundY + 4, size * 0.6);
-        const fr = Math.floor((t * 4 + e.phase) % 4);
-        A.drawMonster(ctx, e.mon, A.DIR.left, fr, ex - size / 2, groundY - size + (isBoss ? 8 : 0), size,
-          e.flash > 0 ? 'brightness(2.5)' : null);
-        ctx.restore();
-        if (isBoss && !e.dead) {
-          const bw = 190;
-          ctx.fillStyle = 'rgba(0,0,0,0.5)';
-          ctx.fillRect(w / 2 - bw / 2, 14, bw, 12);
-          ctx.fillStyle = '#ef4444';
-          ctx.fillRect(w / 2 - bw / 2 + 2, 16, (bw - 4) * Math.max(0, 1 - d.floorProgress), 8);
-          ctx.fillStyle = '#e8e3f5';
-          ctx.font = 'bold 11px monospace';
-          ctx.textAlign = 'center';
-          ctx.fillText('GUARDIÁN DEL BIOMA', w / 2, 40);
-        }
-      });
+    for (const u of heroes.values()) {
+      if (u.down) {
+        u.fall = Math.min(1, (u.fall ?? 0) + dt * 3); poseUnit(u, dt, t, 1, false);
+        u.actor.mesh.rotation.z = u.fall * Math.PI / 2; u.actor.mesh.position.set(u.fall * 0.5, u.fall * 0.3, 0); u.actor.mat.color.setScalar(1 - u.fall * 0.5);
+      } else {
+        if (u.fall) { u.fall = 0; u.actor.mesh.rotation.z = 0; u.actor.mesh.position.x = 0; u.actor.mat.color.setScalar(1); }
+        poseUnit(u, dt, t, 1, walking);
+      }
+    }
+    for (const f of [...foes.values()]) {
+      const e = byId.get(f.id); if (e) f.e = e;
+      const gone = !e || e.hp <= 0;
+      if (gone && !f.pending && !f.dead) {
+        if (d.running || f.ko) { f.dead = 0.001; f.shown = 0; audio.sfx('kill', 0.25); burst(5, chest(f), f.boss ? 5 : 2.6); if (f.boss) { dio.cam.shake = 1; flashLight(chest(f), 0xffd9a0, 120); } }
+        else { removeFoe(f); continue; }
+      }
+      if (e && !f.pending) f.shown = Math.max(0, e.hp);
+      f.lag += (f.shown - f.lag) * Math.min(1, dt * 4);
+      f.enter = Math.min(1, f.enter + dt * 1.5);
+      poseUnit(f, dt, t, -1, f.enter < 1);
+      f.actor.position.x += (1 - ease(f.enter)) * 7;
+      if (f.dead) {
+        f.dead += dt / (f.boss ? 1.3 : 0.6); f.actor.fx.uDissolve.value = Math.min(1, f.dead); f.actor.blob.visible = false; if (f.actor.aura) f.actor.aura.visible = false;
+        f.actor.position.x -= speed * dt; if (f.dead >= 1) removeFoe(f);
+      }
     }
 
-    // --- Héroes (pack, mirando a la derecha) ---
-    // Ordenar visualmente: Vanguardia (front) a la derecha, medio en el centro, retaguardia (back) a la izquierda.
-    const sortedTeam = team.slice(0, 3).map((h, originalIndex) => {
-      const arch = G.archetypeById(h.archetype);
-      return { h, originalIndex, position: arch.position };
-    }).sort((a, b) => {
-      const p = { 'front': 2, 'mid': 1, 'back': 0 };
-      return p[a.position] - p[b.position];
-    });
-
-    sortedTeam.forEach((item, sortedIdx) => {
-      const { h, originalIndex: i } = item;
-      const fx = heroFx[i] ?? { lunge: 0, cd: 0 };
-      if (d.running) {
-        fx.cd -= dt;
-        if (fx.cd <= 0) {
-          fx.lunge = 1;
-          fx.cd = 0.55 + Math.random() * 0.5;
-          const alive = enemies.filter(e => !e.dead);
-          if (alive.length) {
-            const target = alive[0];
-            target.flash = 0.8;
-            const idx = enemies.indexOf(target);
-            const isBoss = d.floor % 5 === 0;
-            const ex = w - 110 - idx * 84;
-            const dmg = Math.round(G.heroPower(h) * (0.08 + Math.random() * 0.07));
-            addDamage(ex + (Math.random() - 0.5) * 24, groundY - (isBoss ? 110 : 60),
-              dmg, i === 0 ? '#ffd166' : i === 1 ? '#9bd1ff' : '#c3f584');
-            fxAnims.push({ n: [1, 2, 3][i % 3], x: ex - 30, y: groundY - 76, t0: t, dur: 0.35, size: 56 });
-            audio.sfx('hit', 0.18);
-          }
-        }
-        fx.lunge = Math.max(0, fx.lunge - dt * 3);
-      } else fx.lunge = 0;
-      heroFx[i] = fx;
-      const hx = 60 + sortedIdx * 66;
-      const size = 58;
-      A.drawShadow(ctx, hx, groundY + 4, size * 0.62);
-      const fr = d.running ? Math.floor((t * 6 + i * 1.7) % 8) : 0;
-      A.drawChar(ctx, A.charSheet(h.archetype), A.DIR.right, fr,
-        hx - size / 2 + fx.lunge * 18, groundY - size + 4, size,
-        A.RARITY_FILTER[h.rarity]);
-    });
-
-    if (team.length === 0) {
-      ctx.fillStyle = 'rgba(232,227,245,0.75)';
-      ctx.font = '15px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Asigna héroes al equipo en el Salón de Héroes', w / 2, 130);
-    } else if (!d.running) {
-      ctx.fillStyle = 'rgba(232,227,245,0.65)';
-      ctx.font = '14px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('El equipo espera órdenes…', w / 2, 130);
+    for (let i = bolts.length - 1; i >= 0; i--) {
+      const b = bolts[i]; b.t += dt; const k = Math.min(1, b.t / b.dur), q = b.b();
+      b.m.position.lerpVectors(b.a, q, k); b.m.position.y += Math.sin(k * Math.PI) * 0.5; flashLight(b.m.position, b.color, 16);
+      if (k >= 1) { dio.scene.remove(b.m); b.m.material.dispose(); bolts.splice(i, 1); b.hit(); }
+    }
+    for (let i = fx.length - 1; i >= 0; i--) {
+      const f = fx[i]; f.t += dt; const k = f.t / f.dur;
+      if (k >= 1) { dio.scene.remove(f.m); f.m.material.map.dispose(); f.m.material.dispose(); fx.splice(i, 1); continue; }
+      f.m.material.map.offset.x = Math.floor(k * f.n) / f.n;
     }
 
-    // --- FX de impacto ---
-    for (let i = fxAnims.length - 1; i >= 0; i--) {
-      const f = fxAnims[i];
-      const k = (t - f.t0) / f.dur;
-      if (k >= 1) { fxAnims.splice(i, 1); continue; }
-      A.drawFx(ctx, f.n, k, f.x, f.y, f.size);
-    }
+    zoomT = Math.max(0, zoomT - dt * 0.5);
+    const boss = [...foes.values()].find(f => f.boss);
+    dio.cam.zoom += ((boss ? 1.04 : fighting ? 0.93 : 1) - dio.cam.zoom) * Math.min(1, dt * 1.6);
+    dio.cam.panX += ((fighting ? 0.45 : -0.5) - dio.cam.panX) * Math.min(1, dt * 1.6);
+    dio.lantern.position.x = -2.4; dio.tick(dt, t, speed * dt);
 
-    // --- Números de daño ---
-    for (let i = damageNums.length - 1; i >= 0; i--) {
-      const dn = damageNums[i];
-      dn.life -= dt * 1.1;
-      dn.y -= dt * 46;
-      if (dn.life <= 0) { damageNums.splice(i, 1); continue; }
-      ctx.globalAlpha = Math.max(0, Math.min(1, dn.life * 1.6));
-      ctx.font = 'bold 15px monospace';
-      ctx.textAlign = 'center';
-      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-      ctx.lineWidth = 3;
-      ctx.strokeText(dn.txt, dn.x, dn.y);
-      ctx.fillStyle = dn.color;
-      ctx.fillText(dn.txt, dn.x, dn.y);
-      ctx.globalAlpha = 1;
+    // Interfaz
+    if (bannerT > 0 && (bannerT -= dt) <= 0) banner.classList.remove('show');
+    bossBar.classList.toggle('hidden', !boss);
+    if (boss) {
+      const m = boss.e.maxHp;
+      bossBar.children[0].textContent = boss.e.name;
+      bossBar.querySelector('.now').style.width = boss.shown / m * 100 + '%';
+      bossBar.querySelector('.lag').style.width = boss.lag / m * 100 + '%';
+      bossBar.children[2].textContent = `${G.fmt(Math.ceil(boss.shown))} / ${G.fmt(m)}`;
     }
-
-    // --- Banner de piso ---
-    if (bannerT > 0 && d.running) {
-      bannerT -= dt;
-      const k = Math.min(1, (1.2 - bannerT) * 4);
-      ctx.globalAlpha = Math.min(1, bannerT * 2) * k;
-      ctx.fillStyle = 'rgba(20,16,31,0.75)';
-      const bw = 210;
-      ctx.fillRect(w / 2 - bw / 2, 54, bw, 34);
-      ctx.strokeStyle = era.biome.accent;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(w / 2 - bw / 2, 54, bw, 34);
-      ctx.fillStyle = '#f5c542';
-      ctx.font = 'bold 17px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(bannerText, w / 2, 77);
-      ctx.globalAlpha = 1;
-    }
-
-    requestAnimationFrame(frame);
+    hint.textContent = heroes.size === 0 ? 'Asigna héroes al equipo en el Salón de Héroes' : d.running ? '' : 'El equipo espera órdenes…';
+    drawHud(dt);
   }
-  requestAnimationFrame(frame);
-  return canvas;
+
+  function drawHud(dt) {
+    const cw = hud.clientWidth, ch = hud.clientHeight, r = Math.min(2, devicePixelRatio || 1);
+    if (hud.width !== Math.round(cw * r) || hud.height !== Math.round(ch * r)) { hud.width = Math.round(cw * r); hud.height = Math.round(ch * r); }
+    ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, cw, ch);
+    const px = Math.max(0.72, Math.min(1.25, cw / 900));
+    const at = v => { v.project(dio.camera); return [(v.x * 0.5 + 0.5) * cw, (0.5 - v.y * 0.5) * ch]; };
+    for (const f of foes.values()) if (!f.boss && !f.dead && f.enter > 0.7) {
+      const [x, y] = at(head(f).add({ x: 0, y: 0.22, z: 0 })), w = 58 * px, h = 6 * px;
+      ctx.fillStyle = 'rgba(10,7,14,.85)'; ctx.fillRect(x - w / 2 - 2, y - 2, w + 4, h + 4);
+      ctx.fillStyle = '#f2e3c0'; ctx.fillRect(x - w / 2, y, w * f.lag / f.e.maxHp, h);
+      ctx.fillStyle = '#e2503f'; ctx.fillRect(x - w / 2, y, w * f.shown / f.e.maxHp, h);
+      ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(x - w / 2, y, w * f.shown / f.e.maxHp, h / 3);
+    }
+    ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+    for (let i = numbers.length - 1; i >= 0; i--) {
+      const n = numbers[i]; n.t += dt; if (n.t > 1) { numbers.splice(i, 1); continue; }
+      const [x, y] = at(n.p.clone()), up = n.t < 0.18 ? Math.sin(n.t / 0.18 * Math.PI / 2) * 26 : 26 + (n.t - 0.18) * 14;
+      const s = (n.big ? 34 : /\d/.test(n.txt) ? 23 : 16) * px * (n.t < 0.12 ? 1.5 - n.t / 0.12 * 0.5 : 1);
+      ctx.globalAlpha = Math.min(1, (1 - n.t) * 3); ctx.font = `800 ${s}px Cinzel, serif`;
+      ctx.lineWidth = s * 0.24; ctx.strokeStyle = 'rgba(20,8,10,.92)'; ctx.strokeText(n.txt, x + n.dx * 50, y - up * px);
+      ctx.fillStyle = n.color; ctx.fillText(n.txt, x + n.dx * 50, y - up * px); ctx.globalAlpha = 1;
+    }
+  }
+
+  const view = {
+    scene: dio.scene, camera: dio.camera, look: dio.look, update, resize: dio.resize,
+    dispose() { feed.close(); heroes.forEach(u => u.actor.dispose()); foes.forEach(f => f.actor.dispose()); dio.dispose(); },
+    debug: { heroes, foes, dio },
+  };
+  stage.mount(container, view);
+  return view;
 }
