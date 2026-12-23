@@ -6,6 +6,30 @@ import { RARITIES, RARITY_CAP_BY_ERA, ARCHETYPES, SYNERGIES, ERAS, ECON, STORAGE
 let nextHeroId = 1;
 let nextEquipId = 1;
 
+// Única definición de una mazmorra vacía: la usan el estado inicial, el
+// cambio de Era y la carga de guardados. startRun() necesita `combat`.
+function freshCombat() {
+  return {
+    active: false,
+    enemyHp: 0,
+    enemyMaxHp: 0,
+    enemyName: '',
+    enemyMon: 0,
+    party: [],           // { hero, hp, maxHp, stats, turnCd }
+  };
+}
+
+function freshDungeon(log = []) {
+  return {
+    running: false,
+    floor: 0,            // piso actual dentro de la corrida
+    bestDepth: 0,        // mejor profundidad de esta Era
+    floorProgress: 0,    // 0..1 del piso actual
+    log,
+    combat: freshCombat(),
+  };
+}
+
 export const state = {
   gold: 0,
   reputation: 0,
@@ -13,22 +37,7 @@ export const state = {
   heroes: [],            // { id, archetype, rarity, stars, level, equipment: { arma: null, armadura: null } }
   inventory: [],         // { id, baseId, tierId }
   team: [null, null, null], // ids de héroes (formación de 3)
-  dungeon: {
-    running: false,
-    floor: 0,            // piso actual dentro de la corrida
-    bestDepth: 0,        // mejor profundidad de esta Era
-    floorProgress: 0,    // 0..1 del piso actual
-    log: [],
-    // Dragon Quest style variables
-    combat: {
-        active: false,
-        enemyHp: 0,
-        enemyMaxHp: 0,
-        enemyName: '',
-        enemyMon: 0,
-        party: [] // { hero, hp, maxHp }
-    }
-  },
+  dungeon: freshDungeon(),
   era: 1,
   lifetimePrestigeMult: 1,
   pityCounter: 0,
@@ -434,7 +443,7 @@ export function declareNewEra() {
   state.gold = 0;
   state.reputation = 0;
   state.tokens = 20;
-  state.dungeon = { running: false, floor: 0, bestDepth: 0, floorProgress: 0, log: [`🏛️ ${next.name}: una nueva era comienza en ${next.biome.name}.`] };
+  state.dungeon = freshDungeon([`🏛️ ${next.name}: una nueva era comienza en ${next.biome.name}.`]);
   state.pityCounter = 0;
   return true;
 }
@@ -487,7 +496,13 @@ export function load() {
         if (!h.equipment) h.equipment = { arma: null, armadura: null };
     }
     if (!Array.isArray(state.team) || state.team.length !== 3) state.team = [null, null, null];
-    state.dungeon.running = false; // las corridas no persisten offline (v0)
+    // Un hueco puede apuntar a un héroe que ya no existe
+    state.team = state.team.map(id => (heroById(id) ? id : null));
+    // Las corridas no persisten offline (v0): se conserva el progreso y se
+    // rehace el combate, que falta en guardados antiguos o de una Era nueva.
+    const saved = state.dungeon ?? {};
+    state.dungeon = freshDungeon(Array.isArray(saved.log) ? saved.log : []);
+    state.dungeon.bestDepth = saved.bestDepth ?? 0;
     return true;
   } catch {
     return false;
